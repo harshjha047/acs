@@ -42,7 +42,7 @@ async function register(doc) {
         oui: id._OUI || "unknown"
       }
     },
-    { upsert: true, new: true, lean: true }
+    { upsert: true, returnDocument: "after", lean: true }
   );
   return dev;
 }

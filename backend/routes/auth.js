@@ -1,7 +1,7 @@
 const router = require("express").Router();
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const User = require("../models/User");
 const LoginEvent = require("../models/LoginEvent");
 const totp = require("../lib/totp");
@@ -130,7 +130,7 @@ router.post("/password", requireAuthAllowMfaSetup, async (req, res) => {
   if (!validPassword(next)) return res.status(400).json({ error: "New password must be 12-128 characters" });
   const user = await User.findById(req.user.id);
   if (!(await bcrypt.compare(String(current || ""), user.passwordHash))) return res.status(400).json({ error: "Current password is wrong" });
-  const updated = await User.findByIdAndUpdate(user._id, { $set: { passwordHash: await bcrypt.hash(next, 12) }, $inc: { tokenVersion: 1 } }, { new: true });
+  const updated = await User.findByIdAndUpdate(user._id, { $set: { passwordHash: await bcrypt.hash(next, 12) }, $inc: { tokenVersion: 1 } }, { returnDocument: "after" });
   record(req, user, true, "password_changed");
   res.json({ token: sign(updated), user: profile(updated) });
 });

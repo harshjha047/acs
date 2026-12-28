@@ -29,7 +29,7 @@ const usage = () => {
     } else usage();
   }
   await mongoose.connect(process.env.MONGO_URI);
-  const p = await DeviceProfile.findOneAndUpdate({ manufacturer, productClass }, { $set }, { new: true }).lean();
+  const p = await DeviceProfile.findOneAndUpdate({ manufacturer, productClass }, { $set }, { returnDocument: "after" }).lean();
   console.log(p ? JSON.stringify({ manufacturer: p.manufacturer, productClass: p.productClass, units: p.units, verified: p.verifiedOnRealDevice, firmware: p.supportsFirmwareUpgrade, parameterMap: p.parameterMap }, null, 2) : "Profile not found (open the device page once so it is auto-learned)");
   await mongoose.disconnect();
 })();
