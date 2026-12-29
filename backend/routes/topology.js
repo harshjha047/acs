@@ -73,7 +73,7 @@ router.delete("/services/:serviceId", requirePerm("topology.write"), async (req,
 
 router.get("/template.csv", (req, res) => {
   res.type("text/csv").attachment("topology-template.csv")
-    .send(`${topo.COLUMNS.join(",")}\nKharol,KHAROL-olt,Optronix,,,EPON,EPON0/1,EPON0/1:29,,00:17:7C:AE:A8:0E,nareshkaka,ACC1001,Naresh,,,,,SPL-1A,active\n`);
+    .send(`${topo.COLUMNS.join(",")}\nDemo POP,DEMO-OLT,DemoVendor,,,EPON,EPON0/1,EPON0/1:7,,00:00:5E:00:53:01,demo-user,DEMO-1001,Demo Customer,,,,,SPL-1A,active\n`);
 });
 
 module.exports = router;

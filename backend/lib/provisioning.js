@@ -76,7 +76,7 @@ function coerce(value, type) {
   return s;
 }
 
-const SAMPLE = { serialNumber: "ABCD123456", macAddress: "00:11:22:33:44:55", customer: { accountId: "ACC1", phone: "9999912345" } };
+const SAMPLE = { serialNumber: "ABCD123456", macAddress: "00:11:22:33:44:55", customer: { accountId: "ACC1", phone: "0000012345" } };
 
 function validateTemplate(body = {}, { partial = false } = {}) {
   const t = {};

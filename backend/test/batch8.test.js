@@ -86,32 +86,32 @@ test("topology: CSV parsing (quotes, BOM, semicolons, CRLF)", () => {
 
 test("topology: PON label and MAC normalisation", () => {
   assert.deepEqual(topo.parsePon("EPON0/1"), { slot: "0", port: "1", label: "EPON0/1" });
-  assert.deepEqual(topo.parsePon("", "EPON0/1:29"), { slot: "0", port: "1", label: "EPON0/1" });
+  assert.deepEqual(topo.parsePon("", "EPON0/1:7"), { slot: "0", port: "1", label: "EPON0/1" });
   assert.deepEqual(topo.parsePon("0/2/7"), { slot: "0/2", port: "7", label: "0/2/7" });
   assert.deepEqual(topo.parsePon("PON-3"), { slot: "", port: "PON-3", label: "PON-3" });
-  assert.equal(topo.normMac("00-17-7C-AE-A8-0E"), "00:17:7c:ae:a8:0e");
-  assert.equal(topo.normMac("00177c"), null);
+  assert.equal(topo.normMac("00-00-5E-00-53-01"), "00:00:5e:00:53:01");
+  assert.equal(topo.normMac("00005e"), null);
 });
 
 test("topology: normalize rows, aliases, errors, duplicates", () => {
   const csv = [
     "OLT Name,PON Port,ONU,MAC Address,PPPoE Username,Account ID,extra",
-    "KHAROL-olt,,EPON0/1:29,00:17:7C:AE:A8:0E,nareshkaka,ACC1,x",
-    "KHAROL-olt,EPON0/2,,zz,,,",
+    "DEMO-OLT,,EPON0/1:7,00:00:5E:00:53:01,demo-user,ACC1,x",
+    "DEMO-OLT,EPON0/2,,zz,,,",
     ",EPON0/3,EPON0/3:1,,,,",
-    "KHAROL-olt,EPON0/1,EPON0/1:30,,nareshkaka,,"
+    "DEMO-OLT,EPON0/1,EPON0/1:8,,demo-user,,"
   ].join("\n");
   const { rows, errors, unknownColumns } = topo.normalize(topo.parseCsv(csv));
   assert.deepEqual(unknownColumns, ["extra"]);
   assert.equal(rows.length, 1);
   const [r] = rows;
-  assert.equal(r.serviceId, "nareshkaka");
-  assert.equal(r.mac, "00:17:7c:ae:a8:0e");
+  assert.equal(r.serviceId, "demo-user");
+  assert.equal(r.mac, "00:00:5e:00:53:01");
   assert.equal(r.olt.ponType, "EPON");
   assert.deepEqual(r.pon, { slot: "0", port: "1", label: "EPON0/1" });
   assert.deepEqual(errors.map(e => e.line), [3, 4, 5]);
   assert.match(errors[0].error, /bad mac "zz"/);
-  assert.match(errors[2].error, /duplicate service nareshkaka/);
+  assert.match(errors[2].error, /duplicate service demo-user/);
   assert.match(topo.normalize(topo.parseCsv("pon\nx")).errors[0].error, /Missing column: olt/);
 });
 

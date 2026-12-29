@@ -13,21 +13,21 @@ const realtek = () => buildTree({
   [`${W}.2.SSID`]: "guest5", [`${W}.2.Enable`]: "0", [`${W}.2.X_CT-COM_RFBand`]: 1,
   [`${W}.5.SSID`]: "old24", [`${W}.5.Enable`]: "1", [`${W}.5.X_CT-COM_RFBand`]: 0, [`${W}.5.PreSharedKey.1.KeyPassphrase`]: ""
 });
-const ctx = { serialNumber: "1234500177CAEA80E", macAddress: "00:17:7c:ae:a8:0e", customer: { accountId: "NK-29", phone: "+91 98765 43210" } };
+const ctx = { serialNumber: "1234500005E005301", macAddress: "00:00:5e:00:53:01", customer: { accountId: "DEMO-29", phone: "+91 00000 43210" } };
 
 test("renderName: tokens, unknown token, overflow", () => {
-  assert.equal(p.renderName("FAB5-{serial4}", ctx), "FAB5-A80E");
-  assert.equal(p.renderName("{account}_{mac4}_{phone4}", ctx), "NK-29_A80E_3210");
+  assert.equal(p.renderName("DEMO-{serial4}", ctx), "DEMO-5301");
+  assert.equal(p.renderName("{account}_{mac4}_{phone4}", ctx), "DEMO-29_5301_3210");
   assert.throws(() => p.renderName("X-{nope}", ctx), /Unknown token/);
   assert.throws(() => p.renderName("{account}", { customer: {} }), /no value/);
   assert.throws(() => p.renderName("A".repeat(33), ctx), /1-32/);
 });
 
 test("plan: one SSID per band on the primary interface, password on both, 5 GHz suffix", () => {
-  const r = p.plan(realtek(), { wifi: { ssid: "FAB5-{serial4}" }, params: [{ path: `${IGD}.Time.NTPServer1`, value: "time.google.com", type: "xsd:string" }, { path: `${IGD}.Nope.X`, value: 1, type: "xsd:int" }] }, { overrides: { password: "s3cretpass" }, ctx });
+  const r = p.plan(realtek(), { wifi: { ssid: "DEMO-{serial4}" }, params: [{ path: `${IGD}.Time.NTPServer1`, value: "time.google.com", type: "xsd:string" }, { path: `${IGD}.Nope.X`, value: 1, type: "xsd:int" }] }, { overrides: { password: "s3cretpass" }, ctx });
   const map = Object.fromEntries(r.values.map(([k, v]) => [k, v]));
-  assert.equal(map[`${W}.5.SSID`], "FAB5-A80E");
-  assert.equal(map[`${W}.1.SSID`], "FAB5-A80E-5G");
+  assert.equal(map[`${W}.5.SSID`], "DEMO-5301");
+  assert.equal(map[`${W}.1.SSID`], "DEMO-5301-5G");
   assert.equal(map[`${W}.2.SSID`], undefined);
   assert.equal(map[`${W}.1.PreSharedKey.1.KeyPassphrase`], "s3cretpass");
   assert.equal(map[`${W}.5.PreSharedKey.1.KeyPassphrase`], "s3cretpass");
@@ -86,9 +86,9 @@ test("matchTemplate: most specific wins, then priority; inactive ignored", () =>
 });
 
 test("normalizers and password generator", () => {
-  assert.equal(p.normMac("00-17-7C-AE-A8-0E"), "00:17:7c:ae:a8:0e");
-  assert.equal(p.normMac("00177caea80e"), "00:17:7c:ae:a8:0e");
-  assert.throws(() => p.normMac("00:17"), /12 hex/);
+  assert.equal(p.normMac("00-00-5E-00-53-01"), "00:00:5e:00:53:01");
+  assert.equal(p.normMac("00005e005301"), "00:00:5e:00:53:01");
+  assert.throws(() => p.normMac("00:00"), /12 hex/);
   assert.equal(p.normSerial(" abc123 "), "ABC123");
   const pw = p.generatePassword();
   assert.match(pw, /^[A-HJ-NP-Za-km-z2-9]{12}$/);
@@ -100,9 +100,9 @@ const stub = (rel, exports) => {
 };
 
 test("provisioner: pre-registration match → pending → queued → applied; fault → failed", async () => {
-  const tpl = { _id: "t1", name: "Default", isActive: true, wifi: { ssid: "FAB5-{serial4}", password: "generate" }, tags: ["fab5"] };
-  const device = { _id: "d1", genieacsDeviceId: "G1", serialNumber: "1234500177CAEA80E", macAddress: "00:17:7c:ae:a8:0e", tags: [], firstSeenAt: new Date() };
-  const pre = { _id: "p1", status: "waiting", macAddress: "00:17:7c:ae:a8:0e", customer: "c1", template: "t1", tags: ["pilot"], createdBy: "u1", createdAt: new Date(Date.now() - 60e3) };
+  const tpl = { _id: "t1", name: "Default", isActive: true, wifi: { ssid: "DEMO-{serial4}", password: "generate" }, tags: ["demo"] };
+  const device = { _id: "d1", genieacsDeviceId: "G1", serialNumber: "1234500005E005301", macAddress: "00:00:5e:00:53:01", tags: [], firstSeenAt: new Date() };
+  const pre = { _id: "p1", status: "waiting", macAddress: "00:00:5e:00:53:01", customer: "c1", template: "t1", tags: ["pilot"], createdBy: "u1", createdAt: new Date(Date.now() - 60e3) };
   const audits = [];
   let tasks = [];
   let faults = [];
@@ -117,7 +117,7 @@ test("provisioner: pre-registration match → pending → queued → applied; fa
   };
   const lean = v => ({ lean: async () => v });
   stub("models/ProvisioningTemplate.js", { findById: () => lean(tpl), find: () => lean([]) });
-  stub("models/Customer.js", { findById: () => lean({ accountId: "NK-29" }) });
+  stub("models/Customer.js", { findById: () => lean({ accountId: "DEMO-29" }) });
   stub("models/PreRegistration.js", {
     find: () => ({ select: () => lean(pre.status === "waiting" ? [{ ...pre, wifiPassword: undefined }] : []) }),
     updateOne: async (f, u) => { Object.assign(pre, u.$set); return { modifiedCount: 1 }; }
@@ -148,7 +148,7 @@ test("provisioner: pre-registration match → pending → queued → applied; fa
   let r = await prov.tick();
   assert.equal(r.matched, 1);
   assert.equal(device.customer, "c1");
-  assert.deepEqual(device.tags.sort(), ["fab5", "pilot"]);
+  assert.deepEqual(device.tags.sort(), ["demo", "pilot"]);
   assert.equal(device.provisioning.state, "queued");
   assert.equal(device.provisioning.overrides.password.length, 12);
   const sent = tasks[0].parameterValues.map(([k]) => k);

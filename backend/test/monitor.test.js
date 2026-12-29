@@ -42,9 +42,9 @@ stub("models/Alert.js", {
 const monitor = require("../lib/monitor");
 
 const ont = (uptime, lastInform, lastBoot) => ({
-  _id: "00177C-DG%2DGR6821AC-1234500177CAEA80E",
-  ...buildTree({ [`${IGD}.DeviceInfo.UpTime`]: uptime, [`${PPP}.ConnectionStatus`]: "Connected", [`${PPP}.ExternalIPAddress`]: "10.115.2.46" },
-    { _deviceId: { _Manufacturer: "Realtek", _OUI: "00177C", _ProductClass: "DG-GR6821AC", _SerialNumber: "1234500177CAEA80E" }, _lastInform: lastInform, _lastBoot: lastBoot })
+  _id: "00005E-DG%2DGR6821AC-1234500005E005301",
+  ...buildTree({ [`${IGD}.DeviceInfo.UpTime`]: uptime, [`${PPP}.ConnectionStatus`]: "Connected", [`${PPP}.ExternalIPAddress`]: "192.0.2.46" },
+    { _deviceId: { _Manufacturer: "Realtek", _OUI: "00005E", _ProductClass: "DG-GR6821AC", _SerialNumber: "1234500005E005301" }, _lastInform: lastInform, _lastBoot: lastBoot })
 });
 
 test("monitor: registers, samples, detects reboot and closes the pending audit with downtime", async () => {

@@ -19,7 +19,7 @@ Goal: in one short session with a real ONT, prove Phase 1 (connect → diagnose 
 | ACS URL | `http://acs.thediv.in:7547/` (or `https://acs.thediv.in/` if the ONT supports TLS) |
 | ACS username / password | `CWMP_USER` / `CWMP_PASS` from `infra/.env` |
 | Periodic inform | On, **60 s** for the session (set back to 300 after) |
-| Connection request user / password | `acs` / `acs12345` |
+| Connection request user / password | Set your own. Use a different, random password (16 characters or more) on every ONT, and keep it in the password manager. Never use an example from a document |
 | WAN binding for TR-069 | the **INTERNET** WAN, or `TR069_INTERNET` |
 
 ## Session timeline
