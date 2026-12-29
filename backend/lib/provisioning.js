@@ -1,7 +1,6 @@
 const crypto = require("node:crypto");
 const { get } = require("./tree");
 const view = require("./deviceView");
-const { isSensitive } = require("./sensitive");
 
 const SSID_RE = /^[\x20-\x7e]{1,32}$/;
 const PSK_RE = /^[\x20-\x7e]{8,63}$/;
@@ -154,7 +153,9 @@ function primaryRadios(radios) {
   return out;
 }
 
-function plan(doc, template, { overrides = {}, ctx = {} } = {}) {
+// `changes` goes to the audit log and the device record, so it names extra parameters without their values.
+// Only a preview for someone who may see secrets asks for `showValues`.
+function plan(doc, template, { overrides = {}, ctx = {}, showValues = false } = {}) {
   const values = [], changes = [], skipped = [];
   let waiting = null;
   const push = (path, value, type, label) => {
@@ -187,8 +188,7 @@ function plan(doc, template, { overrides = {}, ctx = {} } = {}) {
 
   for (const prm of template.params || []) {
     if (get(doc, prm.path) === undefined) skipped.push(`${prm.path}: not on this device`);
-    // This text goes to the audit log and the device record.
-    else push(prm.path, coerce(prm.value, prm.type), prm.type, `${prm.path} → ${isSensitive(prm.path, prm.value) ? "(set)" : prm.value}`);
+    else push(prm.path, coerce(prm.value, prm.type), prm.type, `${prm.path} → ${showValues ? prm.value : "(set)"}`);
   }
   return { values, changes, skipped, waiting };
 }

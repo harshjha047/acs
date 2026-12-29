@@ -55,11 +55,16 @@ test("validateTemplate: rejects ACS-managed paths, bad tokens, bad tags; coerces
   assert.deepEqual(t.tags, ["pilot", "phase1"]);
 });
 
-test("plan: a secret parameter is sent, but never described; a hidden value cannot be saved back", () => {
-  const path = `${IGD}.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password`;
-  const r = p.plan(buildTree({ [path]: "" }), { params: [{ path, value: "s3cret", type: "xsd:string" }] }, { ctx });
-  assert.deepEqual(r.values, [[path, "s3cret", "xsd:string"]]);
-  assert.deepEqual(r.changes, [`${path} → (set)`]);
+test("plan: every extra parameter is sent, but its value is never described; a hidden value cannot be saved back", () => {
+  const names = ["X_HW_WPAKey", "X_ALU-COM_WPAKey", "X_ZTE-COM_PSK", "LOID", "Token", "ApiKey", "Password", "AnyNameAtAll"];
+  const paths = names.map(name => `${IGD}.X_VENDOR.${name}`);
+  const params = paths.map(path => ({ path, value: "s3cret", type: "xsd:string" }));
+  const doc = buildTree(Object.fromEntries(paths.map(path => [path, ""])));
+  const r = p.plan(doc, { params }, { ctx });
+  assert.deepEqual(r.values, paths.map(path => [path, "s3cret", "xsd:string"]));
+  assert.deepEqual(r.changes, paths.map(path => `${path} → (set)`));
+  assert.deepEqual(p.plan(doc, { params }, { ctx, showValues: true }).changes, paths.map(path => `${path} → s3cret`));
+  const [path] = paths;
   assert.throws(() => p.validateTemplate({ name: "x", params: [{ path, value: "(hidden)" }] }), /hidden from you/);
 });
 

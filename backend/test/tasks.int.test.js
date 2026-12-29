@@ -58,6 +58,8 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   await new Promise(r => fake.listen(0, "127.0.0.1", r));
   process.env.GENIEACS_NBI_URL = `http://127.0.0.1:${fake.address().port}`;
   process.env.JWT_SECRET = "test-secret";
+  // A role that may preview templates but not see secrets.
+  process.env.PERMS_GRANT = "agent:template.preview";
   await mongoose.connect(MONGO, { dbName: `acs_int_${process.pid}` });
   const Device = require("../models/Device");
   const AuditLog = require("../models/AuditLog");
@@ -734,10 +736,11 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     for (const [path, value] of Object.entries(values)) {
       const keys = path.split(".");
       const at = keys.slice(0, -1).reduce((o, k) => (o[k] ??= {}), r.doc);
-      at[keys.at(-1)] = { _value: value, _type: "xsd:string", _writable: true };
+      at[keys.at(-1)] = { _object: false, _value: value, _type: "xsd:string", _writable: true };
     }
   };
   const template = () => Template.create({ name: "T", params: [{ path: PPP, value: SECRET, type: "xsd:string" }, { path: NTP, value: "pool.test", type: "xsd:string" }], createdBy: admin });
+  const NAMES = ["X_HW_WPAKey", "X_ALU-COM_WPAKey", "X_ZTE-COM_PSK", "LOID", "Token", "ApiKey"].map(name => `${IGD}.X_VENDOR.${name}`);
   const provState = async r => (await Device.findById(r.device._id).lean()).provisioning?.state;
   // POST /preregistrations also matches in the background, so run until that is done too.
   const settled = async done => {
@@ -814,25 +817,40 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     }
   });
 
-  await step("secrets: template values are hidden from agents in the template list", async () => {
+  await step("secrets: all extra parameter values are hidden from agents in the template list and the preview", async () => {
     await template();
     const values = async who => (await call(who, "", null, "/templates")).body[0].params.map(x => x.value);
-    assert.deepEqual(await values("agent"), ["(hidden)", "pool.test"]);
+    assert.deepEqual(await values("agent"), ["(hidden)", "(hidden)"]);
     assert.deepEqual(await values("noc"), [SECRET, "pool.test"]);
+    const r = await router();
+    put(r, { [PPP]: "", [NTP]: "" });
+    const { _id } = await Template.findOne().lean();
+    const preview = async who => (await call(who, `/${_id}/preview`, { deviceId: String(r.device._id) }, "/templates")).body.changes;
+    assert.deepEqual(await preview("agent"), [`${PPP} → (set)`, `${NTP} → (set)`]);
+    assert.deepEqual(await preview("noc"), [`${PPP} → ${SECRET}`, `${NTP} → pool.test`]);
     assert.equal((await call(second.admin, "", { name: "Copy", params: [{ path: PPP, value: "(hidden)" }] }, "/templates")).status, 400);
   });
 
   for (const end of ["applied", "failed"]) {
     await step(`secrets: a template that ${end} leaves no secret in the audit log, timeline or device record`, async () => {
-      const [r, tpl] = [await router(), await template()];
+      const r = await router();
+      const tpl = await Template.create({ name: "T", params: [PPP, NTP, ...NAMES].map((path, i) => ({ path, value: `${SECRET}-${i}`, type: "xsd:string" })), createdBy: admin });
+      put(r, Object.fromEntries(NAMES.map(path => [path, ""])));
       const wlan = `${IGD}.LANDevice.1.WLANConfiguration.1`;
       put(r, { [PPP]: "", [NTP]: "", [`${wlan}.SSID`]: "old", [`${wlan}.Enable`]: "1", [`${wlan}.PreSharedKey.1.KeyPassphrase`]: "" });
-      const preview = await call("noc", `/${tpl._id}/preview`, { deviceId: String(r.device._id) }, "/templates");
+      const preview = await call("agent", `/${tpl._id}/preview`, { deviceId: String(r.device._id) }, "/templates");
       const applied = await call(second.admin, `/${r.device._id}/provision`, { templateId: String(tpl._id), reason: "test", password: "wifi-s3cret-88" });
       assert.equal(applied.status, 202);
       assert.ok(JSON.stringify(nbi.tasks[0].parameterValues).includes(SECRET), "the router still gets the value");
       r.doc._lastInform = new Date().toISOString();
-      if (end === "failed") fault(r, nbi.tasks[0]._id, "cwmp.9007");
+      if (end === "failed") {
+        fault(r, nbi.tasks[0]._id, "cwmp.9007");
+        // As GenieACS stores it, from a router that repeats the value in its answer.
+        Object.assign(nbi.faults[0], {
+          detail: { faultCode: "9007", faultString: `Invalid value ${SECRET}-2` },
+          provisions: JSON.stringify(nbi.tasks[0].parameterValues.map(([path, value]) => ["value", path, value]))
+        });
+      }
       else nbi.tasks = [];
       await provisioner.tick();
       assert.equal(await provState(r), end);
@@ -840,10 +858,32 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
       for (const path of ["", `/${r.device._id}`, `/${r.device._id}/provisioning`, `/${r.device._id}/timeline`]) seen.push((await call("agent", path)).body);
       seen.push((await call("agent", "", null, "/audit")).body);
       const text = JSON.stringify(seen);
-      assert.ok(text.includes(`${PPP} → (set)`) && text.includes("pool.test"));
+      for (const path of [PPP, NTP, ...NAMES]) assert.ok(text.includes(`${path} → (set)`), path);
       for (const secret of [SECRET, "wifi-s3cret-88"]) assert.ok(!text.includes(secret), secret);
     });
   }
+
+  await step("secrets: the parameters page and captures hide every known name and the values inside faults", async () => {
+    const r = await router();
+    put(r, { ...Object.fromEntries(NAMES.map(path => [path, `${SECRET}-tree`])), [NTP]: "pool.test" });
+    const taskId = queue(r, "setParameterValues");
+    fault(r, taskId, "cwmp.9007");
+    Object.assign(nbi.faults[0], { message: `Rejected ${SECRET}-fault`, provisions: JSON.stringify([["value", NAMES[0], `${SECRET}-fault`]]) });
+    const [page, capture, faults, timeline] = [
+      await call(second.noc, `/${r.device._id}/parameters`), await call(second.noc, `/${r.device._id}/capture`),
+      await call("agent", `/${r.device._id}/faults`), await call("agent", `/${r.device._id}/timeline`)
+    ];
+    for (const { body } of [page, capture]) {
+      const shown = new Map(body.parameters.map(x => [x.path, x.value]));
+      for (const path of NAMES) assert.equal(shown.get(path), "(hidden)", path);
+      assert.equal(shown.get(NTP), "pool.test");
+    }
+    assert.deepEqual([capture.body.faults[0].message, "provisions" in capture.body.faults[0]], ["Rejected (hidden)", false]);
+    for (const { status, body } of [page, capture, faults, timeline]) {
+      assert.equal(status, 200);
+      assert.ok(!JSON.stringify(body).includes(SECRET));
+    }
+  });
 
   const PING = `${IGD}.IPPingDiagnostics`;
   await step("live diagnostics: an agent reads the stored result only, NOC may ask the router once at a time", async () => {

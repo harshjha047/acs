@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../../lib/api";
 import { can } from "../../lib/session";
-import { apiError, errTone, input, when, FW_TONE, FW_LABEL } from "../../lib/format";
+import { apiError, errTone, input, when, FW_TONE, FW_LABEL, RESULT_TONE } from "../../lib/format";
 import Card from "../ui/Card";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
@@ -9,7 +9,6 @@ import Modal from "../ui/Modal";
 import { useToast } from "../ui/Toast";
 import useAction from "../../lib/useAction";
 
-const RESULT_TONE = { success: "ok", failed: "bad", pending: "warn" };
 
 export default function FirmwareCard({ deviceId, serial, user }) {
   const toast = useToast();

@@ -8,9 +8,8 @@ const genie = require("../genieacsClient");
 const p = require("../lib/provisioning");
 const { requireAuth, requirePerm } = require("../middleware/auth");
 const { can } = require("../lib/permissions");
-const { mask } = require("../lib/sensitive");
 
-const visible = (tpl, user) => (can(user.role, "secret.view") ? tpl : { ...tpl, params: tpl.params?.map(x => ({ ...x, value: mask(x.path, x.value) })) });
+const visible = (tpl, user) => (can(user.role, "secret.view") ? tpl : { ...tpl, params: tpl.params?.map(x => ({ ...x, value: "(hidden)" })) });
 
 router.use(requireAuth);
 
@@ -69,7 +68,7 @@ router.post("/:id/preview", requirePerm("template.preview"), async (req, res) =>
   if (!doc) return res.status(404).json({ error: "Device not found in GenieACS" });
   const customer = device.customer ? await Customer.findById(device.customer, "accountId phone").lean() : null;
   const overrides = { ssid, ssid5, password: password || (req.template.wifi?.password === "generate" ? "(generated)" : undefined) };
-  const { changes, skipped, waiting } = p.plan(doc, req.template.toObject(), { overrides, ctx: { serialNumber: device.serialNumber, macAddress: device.macAddress, customer } });
+  const { changes, skipped, waiting } = p.plan(doc, req.template.toObject(), { showValues: can(req.user.role, "secret.view"), overrides, ctx: { serialNumber: device.serialNumber, macAddress: device.macAddress, customer } });
   res.json({ changes, skipped, waiting });
 });
 

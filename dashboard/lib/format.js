@@ -27,6 +27,8 @@ export function onlineState(device) {
 export const apiError = (err, fallback) => err?.response?.data?.error || fallback;
 export const errTone = err => ([409, 429].includes(err?.response?.status) ? "warn" : "bad");
 
+export const RESULT_TONE = { success: "ok", failed: "bad", pending: "warn", cancelled: "plum" };
+
 export const EVENT_LABEL = {
   registered: "Registered with ACS", boot: "Booted", online: "Back online", offline: "Went offline", wan_up: "WAN up", wan_down: "WAN down",
   ppp_reconnect: "PPPoE reconnected", ip_change: "WAN IP changed", firmware_change: "Firmware changed"
