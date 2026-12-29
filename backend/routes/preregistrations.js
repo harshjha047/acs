@@ -5,6 +5,7 @@ const Template = require("../models/ProvisioningTemplate");
 const Customer = require("../models/Customer");
 const provisioner = require("../lib/provisioner");
 const p = require("../lib/provisioning");
+const wifi = require("../lib/wifiSecret");
 const { requireAuth, requirePerm } = require("../middleware/auth");
 const { can } = require("../lib/permissions");
 
@@ -74,7 +75,7 @@ router.post("/", requirePerm("prereg.write"), async (req, res) => {
   const wifiPassword = b.wifiPassword || (template?.wifi?.password === "generate" ? p.generatePassword() : undefined);
   const pre = await PreRegistration.create({
     serialNumber, macAddress, template: template?._id, customer: await resolveCustomer(b),
-    ssid: b.ssid || undefined, ssid5: b.ssid5 || undefined, wifiPassword,
+    ssid: b.ssid || undefined, ssid5: b.ssid5 || undefined, wifiPassword: wifi.seal(wifiPassword),
     tags: p.normTags(b.tags), note: String(b.note || "").trim().slice(0, 500), createdBy: req.user.id
   });
   provisioner.matchPreRegistrations().catch(err => console.error("provisioner match:", err.message));
@@ -91,9 +92,10 @@ router.post("/:id/cancel", requirePerm("prereg.write"), async (req, res) => {
 
 router.get("/:id/secret", requirePerm("secret.view"), async (req, res) => {
   const pre = await PreRegistration.findById(req.pre._id).select("+wifiPassword");
+  const wifiPassword = wifi.open(pre.wifiPassword) || null;
   pre.revealed.push({ user: req.user.id, at: new Date() });
   await pre.save();
-  res.json({ wifiPassword: pre.wifiPassword || null });
+  res.json({ wifiPassword });
 });
 
 module.exports = router;

@@ -8,6 +8,8 @@ for (const key of ["MONGO_URI", "JWT_SECRET", "GENIEACS_NBI_URL"]) {
   if (!process.env[key]) throw new Error(`Missing env ${key}`);
 }
 
+require("./lib/wifiSecret").key();
+
 const app = express();
 app.set("trust proxy", 1);
 const sink = require("./lib/uploadSink");

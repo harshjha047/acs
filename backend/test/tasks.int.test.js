@@ -58,6 +58,7 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   await new Promise(r => fake.listen(0, "127.0.0.1", r));
   process.env.GENIEACS_NBI_URL = `http://127.0.0.1:${fake.address().port}`;
   process.env.JWT_SECRET = "test-secret";
+  process.env.WIFI_ENC_KEY = "test-wifi-key-".padEnd(40, "x");
   // A role that may preview templates but not see secrets.
   process.env.PERMS_GRANT = "agent:template.preview";
   await mongoose.connect(MONGO, { dbName: `acs_int_${process.pid}` });
@@ -862,6 +863,82 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
       for (const secret of [SECRET, "wifi-s3cret-88"]) assert.ok(!text.includes(secret), secret);
     });
   }
+
+  const WIFI = "wifi-s3cret-99";
+  const WLAN = `${IGD}.LANDevice.1.WLANConfiguration.1`;
+  const wifiRouter = async () => {
+    const r = await router();
+    put(r, { [`${WLAN}.SSID`]: "old", [`${WLAN}.Enable`]: "1", [`${WLAN}.PreSharedKey.1.KeyPassphrase`]: "" });
+    return r;
+  };
+  const stored = async () => JSON.stringify([await Device.collection.find().toArray(), await PreRegistration.collection.find().toArray()]);
+  const sentPassword = () => nbi.tasks.at(-1)?.parameterValues.find(([path]) => path.endsWith("KeyPassphrase"))?.[1];
+
+  await step("Wi-Fi password: stored encrypted, shown only on request, sent to the router as typed", async () => {
+    const [r, tpl] = [await wifiRouter(), await Template.create({ name: "W", createdBy: admin })];
+    const made = await prereg(second.admin, { serialNumber: r.device.serialNumber.padStart(4, "0"), wifiPassword: WIFI });
+    assert.deepEqual([made.status, made.body.wifiPassword], [201, WIFI]);
+    assert.equal((await call(second.noc, `/${made.body._id}/secret`, null, "/preregistrations")).body.wifiPassword, WIFI);
+    assert.equal((await call(second.admin, `/${r.device._id}/provision`, { templateId: String(tpl._id), reason: "test", password: WIFI })).status, 202);
+    assert.equal(sentPassword(), WIFI);
+    assert.equal((await call(second.noc, `/${r.device._id}/provisioning/secret`)).body.password, WIFI);
+    const text = await stored();
+    assert.ok(!text.includes(WIFI));
+    assert.equal(text.match(/acs-wifi-password:v1:/g).length, 2);
+  });
+
+  await step("Wi-Fi password: a password from a pre-registration reaches the new router", async () => {
+    const tpl = await Template.create({ name: "W", createdBy: admin });
+    assert.equal((await prereg(second.noc, { serialNumber: "NEWWIFI1", wifiPassword: WIFI, templateId: String(tpl._id) })).status, 201);
+    const r = await wifiRouter();
+    await Device.updateOne({ _id: r.device._id }, { $set: { serialNumber: "NEWWIFI1", firstSeenAt: new Date() } });
+    await settled(async () => (await provState(r)) === "queued");
+    assert.equal(sentPassword(), WIFI);
+    assert.ok(!(await stored()).includes(WIFI));
+  });
+
+  await step("Wi-Fi password: old plain records work, are encrypted once, and can be turned back", async () => {
+    const { run } = require("../scripts/encryptWifi");
+    const [r, tpl] = [await wifiRouter(), await Template.create({ name: "W", createdBy: admin })];
+    const pre = (await PreRegistration.collection.insertOne({ serialNumber: "OLD1", status: "cancelled", wifiPassword: WIFI, createdBy: admin })).insertedId;
+    await PreRegistration.collection.insertOne({ serialNumber: "OLD2", status: "cancelled", createdBy: admin });
+    await Device.collection.updateOne({ _id: r.device._id }, { $set: { provisioning: { template: tpl._id, requestedBy: admin, state: "pending", requestedAt: new Date(), overrides: { ssid: "Home", password: WIFI } } } });
+    await provisioner.tick();
+    assert.equal(sentPassword(), WIFI);
+    const before = await stored();
+
+    const n = (plain, encrypted, changed) => ({ plain, encrypted, changed, failed: 0 });
+    const both = x => ({ PreRegistration: x, Device: x });
+    assert.deepEqual(await run(), both(n(1, 0, 0)));
+    assert.equal(await stored(), before);
+    assert.deepEqual(await run({ apply: true }), both(n(1, 0, 1)));
+    assert.ok(!(await stored()).includes(WIFI));
+    assert.deepEqual(await run({ apply: true }), both(n(0, 1, 0)));
+    assert.equal((await call(second.noc, `/${pre}/secret`, null, "/preregistrations")).body.wifiPassword, WIFI);
+    assert.equal((await call(second.noc, `/${r.device._id}/provisioning/secret`)).body.password, WIFI);
+    await PreRegistration.collection.updateMany({}, { $unset: { revealed: "", updatedAt: "", __v: "", tags: "" } });
+    assert.deepEqual(await run({ undo: true }), both(n(0, 1, 1)));
+    assert.equal(await stored(), before);
+  });
+
+  await step("Wi-Fi password: with a wrong key nothing is sent, shown or changed", async () => {
+    const { run } = require("../scripts/encryptWifi");
+    const [r, tpl] = [await wifiRouter(), await Template.create({ name: "W", createdBy: admin })];
+    await provisioner.request(r.device, { template: tpl._id, user: admin, overrides: { password: WIFI } });
+    const [right, before] = [process.env.WIFI_ENC_KEY, await stored()];
+    process.env.WIFI_ENC_KEY = "another-key-".padEnd(40, "y");
+    try {
+      assert.equal((await run({ undo: true })).Device.failed, 1);
+      assert.equal(await stored(), before);
+      const secret = await call(second.noc, `/${r.device._id}/provisioning/secret`);
+      assert.deepEqual([secret.status, secret.body.password], [409, undefined]);
+      await provisioner.tick();
+      assert.deepEqual([await provState(r), nbi.posts], ["failed", 0]);
+      assert.match((await Device.findById(r.device._id).lean()).provisioning.error, /Check WIFI_ENC_KEY/);
+    } finally {
+      process.env.WIFI_ENC_KEY = right;
+    }
+  });
 
   await step("secrets: the parameters page and captures hide every known name and the values inside faults", async () => {
     const r = await router();
