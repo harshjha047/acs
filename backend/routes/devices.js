@@ -21,6 +21,7 @@ const { capabilities } = require("../lib/capabilities");
 const sink = require("../lib/uploadSink");
 const Template = require("../models/ProvisioningTemplate");
 const provisioner = require("../lib/provisioner");
+const wifi = require("../lib/wifiSecret");
 const prov = require("../lib/provisioning");
 const intel = require("../lib/intel");
 const { cancel, findFault } = require("../lib/taskResult");
@@ -247,7 +248,7 @@ router.get("/:id/provisioning", async (req, res) => {
 
 router.get("/:id/provisioning/secret", requirePerm("secret.view"), async (req, res) => {
   const d = await Device.findById(req.device._id, "+provisioning.overrides").lean();
-  const password = d.provisioning?.overrides?.password || null;
+  const password = wifi.open(d.provisioning?.overrides?.password) || null;
   await AuditLog.create({ user: req.user.id, device: req.device._id, action: "secret_view", result: "success", details: { what: "provisioned Wi-Fi password", found: !!password } });
   res.json({ password });
 });

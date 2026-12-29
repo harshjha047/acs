@@ -3,6 +3,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { buildTree } = require("./helpers");
 const p = require("../lib/provisioning");
+const wifi = require("../lib/wifiSecret");
+
+process.env.WIFI_ENC_KEY = "test-wifi-key-".padEnd(40, "x");
 
 const IGD = "InternetGatewayDevice";
 const W = `${IGD}.LANDevice.1.WLANConfiguration`;
@@ -150,10 +153,11 @@ test("provisioner: pre-registration match → pending → queued → applied; fa
   assert.equal(device.customer, "c1");
   assert.deepEqual(device.tags.sort(), ["fab5", "pilot"]);
   assert.equal(device.provisioning.state, "queued");
-  assert.equal(device.provisioning.overrides.password.length, 12);
+  assert.equal(wifi.open(device.provisioning.overrides.password).length, 12);
+  assert.ok(tasks[0].parameterValues.some(([, v]) => v === wifi.open(device.provisioning.overrides.password)));
   const sent = tasks[0].parameterValues.map(([k]) => k);
   assert.ok(sent.includes(`${W}.5.SSID`) && sent.includes(`${W}.1.SSID`));
-  assert.equal(audits.find(a => a.action === "auto_provision").details.changes.some(c => c.includes(device.provisioning.overrides.password)), false);
+  assert.equal(audits.find(a => a.action === "auto_provision").details.changes.some(c => c.includes(wifi.open(device.provisioning.overrides.password))), false);
 
   r = await prov.tick();
   assert.equal(device.provisioning.state, "queued");

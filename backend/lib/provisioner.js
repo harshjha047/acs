@@ -7,6 +7,7 @@ const AuditLog = require("../models/AuditLog");
 const User = require("../models/User");
 const { can } = require("./permissions");
 const p = require("./provisioning");
+const wifi = require("./wifiSecret");
 const { cancel, findFault, faultText } = require("./taskResult");
 
 const BATCH = 20;
@@ -21,6 +22,7 @@ async function request(device, { template, preRegistration = null, user, overrid
   if (!tpl || tpl.isActive === false) throw Object.assign(new Error("Template not found or inactive"), { status: 400 });
   const o = Object.fromEntries(Object.entries(overrides).filter(([, v]) => v));
   if (tpl.wifi?.password === "generate" && !o.password) o.password = p.generatePassword();
+  if (o.password) o.password = wifi.seal(o.password);
   const provisioning = { template: tpl._id, preRegistration, requestedBy: user, state: "pending", overrides: o, requestedAt: new Date() };
   const res = await Device.updateOne(
     { _id: device._id, "provisioning.state": { $nin: ["pending", "queued"] } },
@@ -63,7 +65,8 @@ async function processOne(device, { connectionRequest = false } = {}) {
 
   let plan;
   try {
-    plan = p.plan(doc, template, { overrides: prov.overrides || {}, ctx: await contextOf(device) });
+    const overrides = { ...prov.overrides, password: wifi.open(prov.overrides?.password) };
+    plan = p.plan(doc, template, { overrides, ctx: await contextOf(device) });
   } catch (err) {
     return finish(device, "failed", { error: err.message });
   }

@@ -66,6 +66,39 @@ test("TOTP verify: window, format, replay", () => {
   assert.match(totp.otpauthUri(secret, "a@b.c", "DIV ACS"), /^otpauth:\/\/totp\/DIV%20ACS%3Aa%40b\.c\?secret=[A-Z2-7]+&issuer=DIV%20ACS/);
 });
 
+test("wifiSecret: seals once, reads old plain records, needs its own key", () => {
+  const wifi = require("../lib/wifiSecret");
+  const { spawnSync } = require("node:child_process");
+  const env = { ...process.env };
+  try {
+    process.env.JWT_SECRET = "j".repeat(40);
+    process.env.WIFI_ENC_KEY = "w".repeat(40);
+    for (const plain of ["12345678", "x".repeat(63), "acs-wifi-password:".padEnd(63, "y")]) {
+      const sealed = wifi.seal(plain);
+      assert.ok(!sealed.includes(plain));
+      assert.equal(wifi.open(sealed), plain);
+      assert.equal(wifi.seal(sealed), sealed);
+      assert.equal(wifi.open(plain), plain);
+    }
+    for (const v of [undefined, null, ""]) assert.deepEqual([wifi.seal(v), wifi.open(v)], [v, v]);
+    const sealed = wifi.seal("12345678");
+    process.env.WIFI_ENC_KEY = "z".repeat(40);
+    assert.throws(() => wifi.open(sealed), err => err.status === 409 && !err.message.includes("12345678"));
+    for (const [bad, why] of [["", /must be set/], ["short", /32 or more/], [process.env.JWT_SECRET, /same as JWT_SECRET/]]) {
+      process.env.WIFI_ENC_KEY = bad;
+      assert.throws(() => wifi.seal("12345678"), why);
+      const run = spawnSync(process.execPath, ["server.js"], {
+        cwd: require("node:path").join(__dirname, ".."), encoding: "utf8", timeout: 20000,
+        env: { ...env, JWT_SECRET: "j".repeat(40), WIFI_ENC_KEY: bad, MONGO_URI: "mongodb://127.0.0.1:1/x", GENIEACS_NBI_URL: "http://127.0.0.1:1" }
+      });
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, why);
+    }
+  } finally {
+    for (const k of ["JWT_SECRET", "WIFI_ENC_KEY"]) if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k];
+  }
+});
+
 test("secretBox round-trips and detects tampering", () => {
   process.env.JWT_SECRET ||= "test-secret";
   const sealed = box.seal("JBSWY3DPEHPK3PXP");

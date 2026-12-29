@@ -17,6 +17,7 @@ One compose project (`acs`) for both the VPS and local dev.
     cat >> .env <<EOF
     COMPOSE_PROFILES=prod
     JWT_SECRET=$(openssl rand -hex 64)
+    WIFI_ENC_KEY=$(openssl rand -hex 32)
     API_DOMAIN=tr069-api.thediv.in
     ACS_DOMAIN=acs.thediv.in
     ACME_EMAIL=info@thediv.in
@@ -144,6 +145,9 @@ Restore: `rclone copy gdrive-crypt:mongo-<date>.archive.gz /tmp/ && docker compo
 
 - Permissions: `backend/lib/permissions.js` (role → permission map). Agents are read-only on devices (plus notes and customer links); refresh, diagnostics and Wi-Fi need `noc`. Grant extras without code: `PERMS_GRANT=agent:diagnostics.run`.
 - 2FA (TOTP) is required for `MFA_REQUIRED_ROLES` (default `noc,admin`). Users without it are sent to **My account** to enrol; the API answers 403 `mfaSetupRequired` until they do. Secrets are AES-256-GCM encrypted with `MFA_ENC_KEY` (falls back to `JWT_SECRET`).
+- Saved Wi-Fi passwords (pre-registrations and the last template sent to a router) are AES-256-GCM encrypted with `WIFI_ENC_KEY`. The API does not start if it is missing, short, or the same as another secret. Keep a copy in the password manager; if it is lost or changed, saved passwords cannot be read. GenieACS keeps its own copy of what it sends to routers, which this does not cover.
+  - Update from a version without it: add `WIFI_ENC_KEY` to `.env`, deploy, then `docker compose exec api node scripts/encryptWifi.js` (counts only) and again with `--apply`. Old records keep working before and after.
+  - Go back to a version without it, in this order: `docker compose stop api`, then `docker compose run --rm --no-deps api node scripts/encryptWifi.js --undo`, then start the old version. The old version would send an encrypted value to a router as if it were the password.
 - Lost phone / locked-out admin: `docker compose exec api node scripts/resetMfa.js <email>` (clears 2FA + lock, signs out all sessions).
 - Sessions: tokens carry `tv` (token version). Password change, role change, disable, 2FA reset, "Sign out everywhere" and `seedAdmin.js` bump it, ending existing sessions.
 - Sign-in: 10 attempts / 15 min per IP; per account, 5 free failures then a lock of 1, 2, 4 … 60 min. Every attempt is in `loginevents` (180 d), shown on **Users → Sign-in activity**. Admins can unlock.
