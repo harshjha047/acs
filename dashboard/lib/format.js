@@ -44,7 +44,8 @@ export function describeEvent(e) {
 
 export const ALERT_LABEL = {
   offline: "Offline", low_rx: "Low Rx", reboot_loop: "Reboot loop", unknown_device: "New device", optical_degrading: "Rx degrading", high_temp: "High temperature",
-  high_fec: "Fiber errors", wan_flapping: "WAN flapping", ppp_flapping: "PPPoE flapping", lan_100m: "LAN at 100M", pon_outage: "PON outage", firmware_changed: "Firmware changed"
+  high_fec: "Fiber errors", wan_flapping: "WAN flapping", ppp_flapping: "PPPoE flapping", lan_100m: "LAN at 100M", pon_outage: "PON outage", firmware_changed: "Firmware changed",
+  device_list_short: "Router list too short"
 };
 export const HEALTH_TONE = { good: "ok", fair: "warn", poor: "bad", offline: "bad" };
 export const portName = p => (p ? `${p.olt?.name || "OLT"} ${p.label || [p.slot, p.port].filter(Boolean).join("/")}` : "—");
@@ -53,7 +54,11 @@ export const SEVERITY_TONE = { critical: "bad", warn: "warn", info: "muted" };
 export const ACTION_LABEL = {
   diagnostics_view: "Viewed diagnostics", reboot: "Reboot", factory_reset: "Factory reset", wifi_update: "Wi-Fi change", firmware_push: "Firmware push", device_remove: "Removed from ACS",
   auto_provision: "Auto-provision", refresh: "Refresh", ping: "Ping test", traceroute: "Traceroute", speed_test: "Download test", upload_test: "Upload test", capture: "Capture", customer_link: "Customer linked",
-  tag_update: "Tags changed", secret_view: "Viewed Wi-Fi password"
+  tag_update: "Tags changed", secret_view: "Viewed Wi-Fi password", task_cancel: "Task cancelled"
+};
+export const TASK_LABEL = {
+  reboot: "Reboot", factoryReset: "Factory reset", download: "Firmware download", setParameterValues: "Settings change",
+  refreshObject: "Refresh", getParameterValues: "Refresh"
 };
 
 export const PROV_TONE = { pending: "warn", queued: "warn", applied: "ok", failed: "bad" };

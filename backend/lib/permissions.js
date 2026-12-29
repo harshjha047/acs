@@ -11,6 +11,7 @@ const BASE = {
   "wifi.write": NOC,
   "diagnostics.run": NOC,
   "device.reboot": NOC,
+  "task.cancel": NOC,
   "device.tag": NOC,
   "device.capture": NOC,
   "secret.view": NOC,

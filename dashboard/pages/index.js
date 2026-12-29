@@ -3,10 +3,10 @@ import { ArrowRight, Check, Lock, UserCheck, FileText, Shield } from "lucide-rea
 import ProductMockup from "../components/landing/ProductMockup";
 
 const DIV = "https://thediv.in";
-const LOGIN = "https://acs.thediv.in/login";
+const LOGIN = "/login";
 const TITLE = "DIV ACS — TR-069 device management for fiber ISPs | DIV";
 const DESC = "Provision, monitor and fix fiber ONTs remotely over TR-069. Root-cause diagnosis, safe firmware rollouts and a live NOC wall. Built by DIV.";
-const URL = "https://acs.thediv.in/";
+const URL = "https://tr069-api.thediv.in/";
 
 const JSON_LD = {
   "@context": "https://schema.org",
@@ -17,7 +17,7 @@ const JSON_LD = {
       name: "DIV ACS",
       applicationCategory: "BusinessApplication",
       operatingSystem: "Web",
-      url: "https://acs.thediv.in",
+      url: URL,
       description: DESC,
       publisher: { "@id": `${DIV}/#org` },
     },

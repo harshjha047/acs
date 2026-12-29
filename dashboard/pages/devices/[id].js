@@ -22,6 +22,7 @@ import TrendsPanel from "../../components/device/TrendsPanel";
 import CustomerLink from "../../components/device/CustomerLink";
 import ProvisionCard from "../../components/device/ProvisionCard";
 import FirmwareCard from "../../components/device/FirmwareCard";
+import TasksCard from "../../components/device/TasksCard";
 import DiagnosisCard from "../../components/device/DiagnosisCard";
 
 const TABS = [
@@ -167,6 +168,7 @@ export default function DeviceDetail() {
                 </Card>
                 <ProvisionCard deviceId={id} user={user} />
                 {can(user, "firmware.view") && <FirmwareCard deviceId={id} serial={device?.serialNumber} user={user} />}
+                {can(user, "task.cancel") && <TasksCard deviceId={id} />}
               </div>
             </div>
           )}

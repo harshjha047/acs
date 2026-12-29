@@ -7,11 +7,11 @@ const AuditLog = require("../models/AuditLog");
 const Alert = require("../models/Alert");
 const t = require("./telemetry");
 const { reconcile } = require("./alertSync");
+const { settle } = require("./taskResult");
 
 const PAGE = 500;
 const INTERVAL = () => Number(process.env.MONITOR_INTERVAL_SEC || 60) * 1000;
 const SAMPLE_MIN = () => Number(process.env.TELEMETRY_MIN_SEC || 300) * 1000;
-const REBOOT_TIMEOUT_MS = 2 * 3600 * 1000;
 const keyOf = (m, p) => `${m}\u0000${p}`;
 
 const status = { running: false, lastRunAt: null, durationMs: null, devices: 0, events: 0, samples: 0, error: null };
@@ -47,6 +47,19 @@ async function register(doc) {
   return dev;
 }
 
+async function settleReboots(now) {
+  for (const log of await AuditLog.find({ action: "reboot", result: "pending" }).lean()) {
+    try {
+      const r = await settle(log, await Device.findById(log.device).lean(), now);
+      if (r?.failed) await AuditLog.updateOne({ _id: log._id }, { $set: { result: "failed", errorMessage: r.failed } });
+      if (r?.waiting) await AuditLog.updateOne({ _id: log._id }, { $set: { errorMessage: r.waiting } });
+      if (r?.restartedAt) await AuditLog.updateOne({ _id: log._id }, { $set: { result: "success", "details.completedAt": r.restartedAt }, $unset: { errorMessage: "" } });
+    } catch (err) {
+      console.error("reboot check, will retry:", err.message);
+    }
+  }
+}
+
 async function closeReboots(boots) {
   for (const { device, at, prevInform } of boots) {
     const log = await AuditLog.findOne({ device, action: "reboot", result: "pending", timestamp: { $lte: at, $gte: new Date(at - 6 * 3600 * 1000) } }).sort({ timestamp: -1 });
@@ -54,25 +67,25 @@ async function closeReboots(boots) {
     const executedAt = Math.max(log.timestamp.getTime(), prevInform ? new Date(prevInform).getTime() : 0);
     const downtimeSec = Math.max(0, Math.round((at - executedAt) / 1000));
     log.result = "success";
+    log.errorMessage = undefined;
     log.details = { ...log.details, completedAt: at, downtimeSec };
     await log.save();
     await DeviceEvent.updateOne({ device, type: "boot", at }, { $set: { "details.cause": "acs_reboot", "details.auditId": log._id, "details.downtimeSec": downtimeSec } });
   }
-  await AuditLog.updateMany(
-    { action: "reboot", result: "pending", timestamp: { $lt: new Date(Date.now() - REBOOT_TIMEOUT_MS) } },
-    { $set: { result: "failed", errorMessage: "No boot seen within 2 h" } }
-  );
 }
 
 const MONITOR_TYPES = ["offline", "low_rx", "reboot_loop", "unknown_device"];
 
-async function syncAlerts(states, now) {
+async function syncAlerts(states, now, hold) {
   const since = new Date(now - 3600 * 1000);
   const loops = await DeviceEvent.aggregate([{ $match: { type: "boot", at: { $gte: since } } }, { $group: { _id: "$device", n: { $sum: 1 } } }]);
   const boots = new Map(loops.map(l => [String(l._id), l.n]));
   const desired = states.flatMap(s => t.alertsFor({ ...s, boots: boots.get(String(s.device)) || 0, now }).map(a => ({ device: s.device, ...a })));
-  await reconcile(desired, MONITOR_TYPES, now);
+  await reconcile(desired, MONITOR_TYPES, now, { hold });
 }
+
+// One router can go missing for a normal reason. All of them, or several and over 20%, means a bad answer from GenieACS.
+const listIsShort = (missing, total) => missing > 0 && (missing === total || (missing > 1 && missing / total > 0.2));
 
 async function run() {
   if (status.running) return status;
@@ -150,9 +163,18 @@ async function run() {
       sampleCount += samples.length;
     }
 
-    await Device.updateMany({ genieacsDeviceId: { $nin: [...seen] }, removedAt: null }, { $set: { removedAt: now, online: null } });
+    const active = [...known.values()].filter(d => !d.removedAt);
+    const missing = active.filter(d => !seen.has(d.genieacsDeviceId));
+    const listed = active.length - missing.length;
+    const short = listIsShort(missing.length, active.length);
+    const message = `GenieACS listed only ${listed} of ${active.length} routers. No router was marked as removed.`;
+    const { opened } = await reconcile(short ? [{ type: "device_list_short", severity: "critical", message, value: { listed, expected: active.length } }] : [], ["device_list_short"], now);
+    if (opened) console.error("monitor:", message);
+    if (!short) await Device.updateMany({ genieacsDeviceId: { $nin: [...seen] }, removedAt: null }, { $set: { removedAt: now, online: null } });
+    await settleReboots(now);
     await closeReboots(boots);
-    await syncAlerts(states, now);
+    // Routers left out of a short list keep their open alerts.
+    await syncAlerts(states, now, new Set(short ? missing.map(d => String(d._id)) : []));
     for (const hook of hooks) status.hooks = { ...status.hooks, [hook.name || "hook"]: await hook(now).catch(err => ({ error: err.message })) };
     Object.assign(status, { error: null });
   } catch (err) {
@@ -176,4 +198,4 @@ function start({ after = [] } = {}) {
   timer = setTimeout(loop, 3000);
 }
 
-module.exports = { run, start, status };
+module.exports = { run, start, status, listIsShort };

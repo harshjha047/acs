@@ -41,7 +41,9 @@
 6. Record the outcome in device notes; update the release notes.
 
 ## Factory reset
-- Admin only; type the serial; reason required; audited as `factory_reset` (pending until the device boots again, failed after 6 h).
+- Admin only; type the serial; reason required; audited as `factory_reset` (pending until the device boots again).
+- Not started after 6 h: the task is cancelled in GenieACS, then marked failed. If GenieACS does not confirm the cancel, it stays pending and is tried again every minute. A router that took the reset but has not come back stays pending for up to 7 days, with a note.
+- Stuck tasks: NOC and admin can cancel them on the device page (Waiting tasks); a reason is required and audited as `task_cancel`.
 - It wipes ACS URL/credentials, PPPoE and Wi-Fi. The OLT must re-push the ACS settings; PPPoE must be restored by OLT/OMCI or a technician.
 - "Re-apply the last provisioning template" re-queues the device's last template (with its stored Wi-Fi overrides) when it comes back.
 - Customer ONUs: network-team approval, night hours.
