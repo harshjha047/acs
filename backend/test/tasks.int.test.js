@@ -296,7 +296,7 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     assert.equal((await call("noc", `${base}/${taskId}/cancel`, { reason: "wrong template" })).status, 200);
     assert.deepEqual([nbi.tasks.map(x => x.name), nbi.faults], [["reboot"], []]);
     const log = await AuditLog.findOne({ action: "task_cancel" }).populate("user").lean();
-    assert.deepEqual([log.result, log.user.role, log.details.reason, log.details.taskId], ["success", "noc", "wrong template", taskId]);
+    assert.deepEqual([log.result, log.user.role, log.details.reason, log.details.taskId, log.errorMessage], ["success", "noc", "wrong template", taskId, undefined]);
   });
 
   await step("cancel: closes the reboot, provisioning and firmware job it belongs to", async () => {

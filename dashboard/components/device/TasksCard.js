@@ -43,24 +43,27 @@ export default function TasksCard({ deviceId }) {
     load();
   });
 
+  // The dialog stays outside the card, because the card's style would trap it.
   return (
-    <Card title="Waiting tasks">
-      {error && <p className="text-sm font-semibold text-bad">{error}</p>}
-      {!error && !tasks && <p className="text-sm">Loading...</p>}
-      {!error && tasks?.length === 0 && <p className="text-sm text-ink-2">No tasks are waiting for this router.</p>}
-      {!error && tasks?.length > 0 && (
-        <ul className="grid gap-3 text-sm">
-          {tasks.map(t => (
-            <li key={t.id} className="flex flex-wrap items-center gap-2">
-              <Badge tone={t.fault ? "bad" : t.stuck ? "warn" : "muted"}>{t.fault ? "Failing" : t.stuck ? "Stuck" : "Waiting"}</Badge>
-              <span className="font-semibold">{label(t)}</span>
-              <span className="text-xs text-ink-2">since {when(t.timestamp)}</span>
-              <Button variant="secondary" className="ml-auto min-h-9 px-3" aria-label={`Cancel ${label(t)}`} onClick={() => setTarget(t)}>Cancel task</Button>
-              {t.fault && <span className="w-full text-xs text-bad">{t.fault.code}: {t.fault.message}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
+    <>
+      <Card title="Waiting tasks">
+        {error && <p className="text-sm font-semibold text-bad">{error}</p>}
+        {!error && !tasks && <p className="text-sm">Loading...</p>}
+        {!error && tasks?.length === 0 && <p className="text-sm text-ink-2">No tasks are waiting for this router.</p>}
+        {!error && tasks?.length > 0 && (
+          <ul className="grid gap-3 text-sm">
+            {tasks.map(t => (
+              <li key={t.id} className="flex flex-wrap items-center gap-2">
+                <Badge tone={t.fault ? "bad" : t.stuck ? "warn" : "muted"}>{t.fault ? "Failing" : t.stuck ? "Stuck" : "Waiting"}</Badge>
+                <span className="font-semibold">{label(t)}</span>
+                <span className="text-xs text-ink-2">since {when(t.timestamp)}</span>
+                <Button variant="secondary" className="ml-auto min-h-9 px-3" aria-label={`Cancel task: ${label(t)}`} onClick={() => setTarget(t)}>Cancel task</Button>
+                {t.fault && <span className="w-full text-xs text-bad">{t.fault.code}: {t.fault.message}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Modal open={!!target} onClose={close} title={`Cancel this task: ${target ? label(target) : ""}?`}
         footer={<>
@@ -78,6 +81,6 @@ export default function TasksCard({ deviceId }) {
           onChange={e => setReason(e.target.value)}
         />
       </Modal>
-    </Card>
+    </>
   );
 }

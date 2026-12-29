@@ -626,7 +626,7 @@ async function closeCancelled(device, taskId, error) {
   if (device.provisioning?.state === "queued" && device.provisioning.taskId === taskId) await provisioner.finish(device, "failed", { error });
   const job = await FirmwareJob.findOne({ device: device._id, taskId, state: { $in: fw.ACTIVE } }).lean();
   if (job) await fwRunner.finishJob(job, { state: "skipped", error, finishedAt: new Date() });
-  await AuditLog.updateMany({ device: device._id, result: "pending", "details.taskId": taskId }, { $set: { result: "failed", errorMessage: error } });
+  await AuditLog.updateMany({ device: device._id, action: { $ne: "task_cancel" }, result: "pending", "details.taskId": taskId }, { $set: { result: "failed", errorMessage: error } });
 }
 
 router.post("/:id/tasks/:taskId/cancel", requirePerm("task.cancel"), async (req, res) => {
