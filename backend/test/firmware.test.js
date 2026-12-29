@@ -1,3 +1,5 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fw = require("../lib/firmware");
@@ -88,4 +90,16 @@ test("candidateFilter: rollout from-versions override, tags, excludes", () => {
   assert.deepEqual(f.tags, { $all: ["canary"] });
   assert.deepEqual(f._id, { $nin: ["x"] });
   assert.deepEqual(fw.candidateFilter(release, { target: {} }).softwareVersion, { $nin: [null, "", "V3.3.00"] });
+});
+
+test("compose passes every firmware setting the code reads, with the same default", () => {
+  const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const code = read("lib/firmwareRunner.js") + read("routes/firmware.js");
+  const defaults = new Map([...code.matchAll(/(?:env\("(FIRMWARE_\w+)", |process\.env\.(FIRMWARE_\w+) \|\| )"?([\w/]+)/g)].map(m => [m[1] || m[2], m[3]]));
+  assert.equal(defaults.size, 6);
+  const [compose, example] = [read("../infra/docker-compose.yml"), read("../infra/.env.example")];
+  for (const [name, value] of defaults) {
+    assert.ok(compose.includes(`      ${name}: \${${name}:-${value}}`), name);
+    assert.ok(new RegExp(`^${name}=${value}\\r?$`, "m").test(example), name);
+  }
 });
