@@ -33,5 +33,5 @@ test("every page is sent with security headers, and no other site can frame it",
 
 test("landing page: promises only what the product does", () => {
   const text = html.replace(/<script\b.*?<\/script>/gs, "").replace(/<[^>]+>/g, " ");
-  assert.doesNotMatch(text, /never in plain text|every change|every action|PPPoE, VLAN|PPPoE and VLAN/i);
+  assert.doesNotMatch(text, /never in plain text|every change|every action|PPPoE, VLAN|PPPoE and VLAN|without risking/i);
 });

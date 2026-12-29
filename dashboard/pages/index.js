@@ -248,7 +248,7 @@ function Firmware() {
         </figure>
         <div className="order-1 min-[860px]:order-2">
           <Eyebrow>Firmware</Eyebrow>
-          <h2 className={`${H2S} mt-4`}>Upgrade thousands of ONTs without risking a single one</h2>
+          <h2 className={`${H2S} mt-4`}>Upgrade your ONTs in small, safe waves</h2>
           <p className="mt-5 text-[17px] leading-[1.65] text-[#52465A]">
             A release can&apos;t go out until it&apos;s been applied on a bench device. Then it rolls out in waves you choose, inside your maintenance window, and pauses after each wave so you can check it.
           </p>
