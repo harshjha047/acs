@@ -49,7 +49,7 @@ router.get("/:id", async (req, res) => {
 
 router.patch("/:id", requirePerm("customer.write"), async (req, res) => {
   if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: "Invalid id" });
-  const customer = await Customer.findByIdAndUpdate(req.params.id, pick(req.body), { new: true, runValidators: true });
+  const customer = await Customer.findByIdAndUpdate(req.params.id, pick(req.body), { returnDocument: "after", runValidators: true });
   if (!customer) return res.status(404).json({ error: "Customer not found" });
   res.json(customer);
 });

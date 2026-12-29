@@ -35,7 +35,7 @@ async function run(rows, { dryRun = true } = {}) {
     let doc = parentIsNew ? null : await Model.findOne(filter, "_id").lean();
     if (!doc) {
       stats[{ pop: "pops", olt: "olts", port: "ponPorts" }[kind]]++;
-      doc = dryRun ? { _id: fakeId(key) } : await Model.findOneAndUpdate(filter, { $set: set }, { upsert: true, new: true, lean: true });
+      doc = dryRun ? { _id: fakeId(key) } : await Model.findOneAndUpdate(filter, { $set: set }, { upsert: true, returnDocument: "after", lean: true });
     } else if (!dryRun && Object.keys(set).length) await Model.updateOne({ _id: doc._id }, { $set: set });
     cache[kind].set(key, doc._id);
     return doc._id;
@@ -73,7 +73,7 @@ async function run(rows, { dryRun = true } = {}) {
       ponPort, customer, onuId: r.onuId, serialNumber: r.serial, macAddress: r.mac, pppoeUsername: r.pppoe, plan: r.plan, vlan: r.vlan, splitter: r.splitter,
       device: m.device?._id, status: r.status || (m.device ? "active" : undefined)
     });
-    const svc = await Service.findOneAndUpdate({ serviceId: r.serviceId }, { $set: set, $setOnInsert: { serviceId: r.serviceId, ...(m.device && !r.status && { activatedAt: new Date() }) } }, { upsert: true, new: true, lean: true });
+    const svc = await Service.findOneAndUpdate({ serviceId: r.serviceId }, { $set: set, $setOnInsert: { serviceId: r.serviceId, ...(m.device && !r.status && { activatedAt: new Date() }) } }, { upsert: true, returnDocument: "after", lean: true });
     if (m.device) {
       await Service.updateMany({ device: m.device._id, _id: { $ne: svc._id } }, { $unset: { device: "" } });
       await Device.updateOne({ _id: m.device._id }, { $set: { service: svc._id, ...(customer && !m.device.customer && { customer }) } });
