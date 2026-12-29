@@ -126,7 +126,8 @@ test("provisioner: pre-registration match → pending → queued → applied; fa
     getDevice: async () => realtek(),
     queueTask: async (id, task) => { tasks.push({ _id: "task1", ...task }); return { outcome: "pending", task: { _id: "task1" } }; },
     getTasks: async () => tasks,
-    getFaults: async () => faults
+    getFaults: async () => faults,
+    deleteTask: async () => true
   });
   delete require.cache[require.resolve("../lib/provisioner")];
   const prov = require("../lib/provisioner");

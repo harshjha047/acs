@@ -6,13 +6,13 @@ const Release = require("../models/FirmwareRelease");
 const Rollout = require("../models/FirmwareRollout");
 const Job = require("../models/FirmwareJob");
 const fw = require("./firmware");
+const { settle } = require("./taskResult");
 
 const env = (k, d) => Number(process.env[k] || d);
 const TZ = () => process.env.FIRMWARE_WINDOW_TZ || "Asia/Kolkata";
 const MAX_SEND = () => env("FIRMWARE_MAX_SEND", 20);
 const APPLY_MS = () => env("FIRMWARE_APPLY_TIMEOUT_MIN", 60) * 60e3;
 const PICKUP_MS = () => env("FIRMWARE_PICKUP_TIMEOUT_H", 24) * 3600e3;
-const RESET_TIMEOUT_MS = 6 * 3600e3;
 const HW_PATHS = ["InternetGatewayDevice.DeviceInfo.HardwareVersion", "Device.DeviceInfo.HardwareVersion"];
 
 const profileOf = d => DeviceProfile.findOne({ manufacturer: d.manufacturer, productClass: d.productClass }).lean();
@@ -143,30 +143,24 @@ async function advance(rollout, now) {
   return null;
 }
 
-const taskFault = (id, taskId) => genie.getFaults(id).then(fs => fs.find(f => f._id === `${id}:task_${taskId}`) || null, () => null);
-
-async function closeFactoryResets(now) {
-  const pending = await AuditLog.find({ action: "factory_reset", result: "pending" }).lean();
-  for (const log of pending) {
-    const device = await Device.findById(log.device).select("+provisioning.overrides").lean();
-    const fault = log.details?.taskId && device ? await taskFault(device.genieacsDeviceId, log.details.taskId) : null;
-    if (fault) {
-      await clearTask(device.genieacsDeviceId, log.details.taskId);
-      await AuditLog.updateOne({ _id: log._id }, { $set: { result: "failed", errorMessage: `Device rejected factory reset: ${fault.code} ${fault.detail?.faultString || fault.message || ""}`.trim() } });
-    } else if (device?.lastBootAt && device.lastBootAt > log.timestamp && device.online) {
-      const downtimeSec = Math.max(0, Math.round((device.lastBootAt - Math.max(+log.timestamp, +new Date(log.details?.executedAt || 0))) / 1000));
-      let reprovision = null;
-      if (log.details?.reprovision && device.provisioning?.template) {
-        const provisioner = require("./provisioner");
-        reprovision = await provisioner.request(device, {
-          template: device.provisioning.template, preRegistration: device.provisioning.preRegistration, user: log.user, overrides: device.provisioning.overrides || {}
-        }).then(() => "requested", err => `skipped: ${err.message}`);
-      }
-      await AuditLog.updateOne({ _id: log._id }, { $set: { result: "success", "details.completedAt": device.lastBootAt, "details.downtimeSec": downtimeSec, ...(reprovision && { "details.reprovisionResult": reprovision }) } });
-    } else if (now - log.timestamp > RESET_TIMEOUT_MS) {
-      await AuditLog.updateOne({ _id: log._id }, { $set: { result: "failed", errorMessage: "Device did not come back within 6 h (check OLT re-push of the ACS URL)" } });
-    }
+async function closeFactoryReset(log, now) {
+  const device = await Device.findById(log.device).select("+provisioning.overrides").lean();
+  const r = await settle(log, device, now);
+  if (r?.failed) await AuditLog.updateOne({ _id: log._id }, { $set: { result: "failed", errorMessage: r.failed } });
+  if (r?.waiting) await AuditLog.updateOne({ _id: log._id }, { $set: { errorMessage: r.waiting } });
+  if (!r?.restartedAt) return;
+  const downtimeSec = Math.max(0, Math.round((r.restartedAt - Math.max(+log.timestamp, +new Date(log.details?.executedAt || 0))) / 1000));
+  let reprovision = null;
+  if (log.details?.reprovision && device.provisioning?.template) {
+    const provisioner = require("./provisioner");
+    reprovision = await provisioner.request(device, {
+      template: device.provisioning.template, preRegistration: device.provisioning.preRegistration, user: log.user, overrides: device.provisioning.overrides || {}
+    }).then(() => "requested", err => `skipped: ${err.message}`);
   }
+  await AuditLog.updateOne({ _id: log._id }, {
+    $set: { result: "success", "details.completedAt": r.restartedAt, "details.downtimeSec": downtimeSec, ...(reprovision && { "details.reprovisionResult": reprovision }) },
+    $unset: { errorMessage: "" }
+  });
 }
 
 async function firmwareTick(now = new Date()) {
@@ -184,8 +178,10 @@ async function firmwareTick(now = new Date()) {
       out.rollouts++;
     }
   });
-  await guard(() => closeFactoryResets(now));
+  await guard(async () => {
+    for (const log of await AuditLog.find({ action: "factory_reset", result: "pending" }).lean()) await guard(() => closeFactoryReset(log, now));
+  });
   return out;
 }
 
-module.exports = { tick: firmwareTick, send, check, advance, halt, rolloutCounts, hardwareVersion, profileOf };
+module.exports = { tick: firmwareTick, send, check, finishJob, advance, halt, rolloutCounts, hardwareVersion, profileOf };

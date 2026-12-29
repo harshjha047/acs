@@ -16,13 +16,14 @@ const diag = require("../lib/diagnostics");
 const Alert = require("../models/Alert");
 const Telemetry = require("../models/Telemetry");
 const DeviceEvent = require("../models/DeviceEvent");
-const { series } = require("../lib/telemetry");
+const { series, onlineWindowSec } = require("../lib/telemetry");
 const { capabilities } = require("../lib/capabilities");
 const sink = require("../lib/uploadSink");
 const Template = require("../models/ProvisioningTemplate");
 const provisioner = require("../lib/provisioner");
 const prov = require("../lib/provisioning");
 const intel = require("../lib/intel");
+const { cancel, findFault } = require("../lib/taskResult");
 const Service = require("../models/Service");
 
 router.use(requireAuth);
@@ -145,8 +146,8 @@ const HOST_RE = /^(?=.{1,253}$)(([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}|\d{1,3}(\.\d
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const statusFor = outcome => (outcome === "success" ? 200 : 202);
 
-async function audit(req, action, run) {
-  const log = await AuditLog.create({ user: req.user.id, device: req.device._id, action });
+async function audit(req, action, run, details) {
+  const log = await AuditLog.create({ user: req.user.id, device: req.device._id, action, ...(details && { details }) });
   try {
     const { result = "success", details } = await run();
     Object.assign(log, { result, details });
@@ -605,6 +606,46 @@ router.delete("/:id", requirePerm("device.delete"), async (req, res) => {
 router.get("/:id/faults", async (req, res) => {
   const faults = await genie.getFaults(req.device.genieacsDeviceId);
   res.json(faults.map(f => ({ id: f._id, channel: f.channel, code: f.code, message: f.message, detail: f.detail?.faultString || null, retries: f.retries, timestamp: f.timestamp })));
+});
+
+router.get("/:id/tasks", requirePerm("task.cancel"), async (req, res) => {
+  const id = req.device.genieacsDeviceId;
+  const [tasks, faults] = await Promise.all([genie.getTasks(id), genie.getFaults(id)]);
+  const late = Date.now() - onlineWindowSec(req.device.informInterval) * 1000;
+  // Only named fields: parameterValues can hold Wi-Fi passwords.
+  res.json(tasks.map(t => {
+    const f = findFault(faults, id, t._id);
+    return {
+      id: t._id, name: t.name, timestamp: t.timestamp, stuck: !!f || new Date(t.timestamp) < late,
+      fault: f && { code: f.code, message: f.detail?.faultString || f.message, retries: f.retries }
+    };
+  }));
+});
+
+async function closeCancelled(device, taskId, error) {
+  if (device.provisioning?.state === "queued" && device.provisioning.taskId === taskId) await provisioner.finish(device, "failed", { error });
+  const job = await FirmwareJob.findOne({ device: device._id, taskId, state: { $in: fw.ACTIVE } }).lean();
+  if (job) await fwRunner.finishJob(job, { state: "skipped", error, finishedAt: new Date() });
+  await AuditLog.updateMany({ device: device._id, result: "pending", "details.taskId": taskId }, { $set: { result: "failed", errorMessage: error } });
+}
+
+router.post("/:id/tasks/:taskId/cancel", requirePerm("task.cancel"), async (req, res) => {
+  const reason = reasonOf(req);
+  const { taskId } = req.params;
+  if (!reason) return res.status(400).json({ error: "Reason is required" });
+  if (!/^[a-f\d]{24}$/.test(taskId)) return res.status(400).json({ error: "Invalid task id" });
+  const id = req.device.genieacsDeviceId;
+  const GONE = "This task is no longer queued. It has run or was already cancelled.";
+  const task = (await genie.getTasks(id)).find(t => t._id === taskId);
+  if (!task) return res.status(404).json({ error: GONE });
+  const base = { reason, taskId, task: task.name };
+  const details = await audit(req, "task_cancel", async () => {
+    const outcome = await cancel(id, taskId);
+    if (outcome === "cancelled") await closeCancelled(req.device, taskId, `Cancelled: ${reason}`);
+    return { result: outcome === "cancelled" ? "success" : "failed", details: { ...base, outcome } };
+  }, base);
+  if (details.outcome === "gone") return res.status(409).json({ error: GONE });
+  res.json(details);
 });
 
 router.get("/:id/notes", async (req, res) => {

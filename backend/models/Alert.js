@@ -1,10 +1,10 @@
 const { Schema, model } = require("mongoose");
 
 const TYPES = ["offline", "low_rx", "reboot_loop", "unknown_device", "optical_degrading", "high_temp", "high_fec",
-  "wan_flapping", "ppp_flapping", "lan_100m", "pon_outage", "firmware_changed"];
+  "wan_flapping", "ppp_flapping", "lan_100m", "pon_outage", "firmware_changed", "device_list_short"];
 
 const AlertSchema = new Schema({
-  device: { type: Schema.Types.ObjectId, ref: "Device", required() { return this.type !== "pon_outage"; } },
+  device: { type: Schema.Types.ObjectId, ref: "Device", required() { return !["pon_outage", "device_list_short"].includes(this.type); } },
   ponPort: { type: Schema.Types.ObjectId, ref: "PonPort" },
   type: { type: String, enum: TYPES, required: true },
   severity: { type: String, enum: ["info", "warn", "critical"], default: "warn" },

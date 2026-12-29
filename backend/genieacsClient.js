@@ -53,13 +53,13 @@ async function getTasks(genieacsDeviceId) {
 }
 
 async function deleteTask(taskId) {
-  const res = await nbi.delete(`/tasks/${encodeURIComponent(taskId)}`, { validateStatus: s => s < 500 });
-  return res.status < 400;
+  const res = await nbi.delete(`/tasks/${encodeURIComponent(taskId)}`, { validateStatus: s => s < 300 || s === 404 });
+  return res.status !== 404;
 }
 
 async function deleteFault(faultId) {
-  const res = await nbi.delete(`/faults/${encodeURIComponent(faultId)}`, { validateStatus: s => s < 500 });
-  return res.status < 400;
+  const res = await nbi.delete(`/faults/${encodeURIComponent(faultId)}`, { validateStatus: s => s < 300 || s === 404 });
+  return res.status !== 404;
 }
 
 async function putFile(fileName, body, { fileType, oui, productClass, version, length }) {

@@ -32,7 +32,7 @@ stub("models/Device.js", {
 });
 stub("models/Telemetry.js", { insertMany: async s => samples.push(...s) });
 stub("models/DeviceEvent.js", { insertMany: async e => events.push(...e), updateOne: async () => ({}), aggregate: async () => [] });
-stub("models/AuditLog.js", { findOne: () => ({ sort: async () => (rebootLog.result === "pending" ? rebootLog : null) }), updateMany: async () => ({}) });
+stub("models/AuditLog.js", { find: () => q([]), findOne: () => ({ sort: async () => (rebootLog.result === "pending" ? rebootLog : null) }) });
 stub("models/Alert.js", {
   find: () => q(alerts.filter(a => a.open)),
   updateOne: async (f, u) => alerts.push({ ...f, ...u.$setOnInsert }),

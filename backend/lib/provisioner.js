@@ -5,6 +5,7 @@ const PreRegistration = require("../models/PreRegistration");
 const Template = require("../models/ProvisioningTemplate");
 const AuditLog = require("../models/AuditLog");
 const p = require("./provisioning");
+const { cancel, findFault, faultText } = require("./taskResult");
 
 const BATCH = 20;
 const WAIT_MS = 6 * 3600 * 1000;
@@ -96,14 +97,24 @@ async function processOne(device, { connectionRequest = false } = {}) {
 }
 
 async function checkQueued(device) {
-  const { taskId, queuedAt } = device.provisioning;
+  const { taskId, queuedAt, requestedAt } = device.provisioning;
   const id = device.genieacsDeviceId;
   const [tasks, faults] = await Promise.all([genie.getTasks(id), genie.getFaults(id)]);
-  const fault = faults.find(f => f._id === `${id}:task_${taskId}`);
-  if (fault) return finish(device, "failed", { error: `Device fault ${fault.code}: ${fault.detail?.faultString || fault.message}` });
-  if (!tasks.some(t => String(t._id) === String(taskId))) return finish(device, "applied", { error: device.provisioning.error });
-  if (Date.now() - new Date(queuedAt) > QUEUE_MS) return finish(device, "failed", { error: "Not executed within 24 h (device did not check in)" });
-  return null;
+  const fault = findFault(faults, id, taskId);
+  if (fault) {
+    // GenieACS retries a failed task, so it must go before we report the failure.
+    await cancel(id, taskId);
+    return finish(device, "failed", { error: `Device fault ${faultText(fault)}` });
+  }
+  if (tasks.some(t => String(t._id) === String(taskId))) {
+    if (Date.now() - new Date(queuedAt) <= QUEUE_MS) return null;
+    if ((await cancel(id, taskId)) === "cancelled") return finish(device, "failed", { error: "Not executed within 24 h (device did not check in). The task was cancelled." });
+  }
+  const doc = await genie.getDevice(id, ["_lastInform"]);
+  // The monitor sets removedAt once it trusts the device list, so do not decide that here.
+  if (!doc) return device.removedAt ? finish(device, "failed", { error: "The router was removed from GenieACS" }) : null;
+  if (doc._lastInform && new Date(doc._lastInform) < new Date(requestedAt)) return finish(device, "failed", { error: "The task was removed from GenieACS before the router checked in" });
+  return finish(device, "applied", { error: device.provisioning.error });
 }
 
 async function matchPreRegistrations() {
@@ -177,4 +188,4 @@ async function tick() {
   return { matched, auto, processed, checked };
 }
 
-module.exports = { request, processOne, checkQueued, matchPreRegistrations, autoApply, tick };
+module.exports = { request, finish, processOne, checkQueued, matchPreRegistrations, autoApply, tick };
