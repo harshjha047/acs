@@ -29,7 +29,7 @@ router.get("/logins", async (req, res) => {
 
 router.post("/:id/revoke", async (req, res) => {
   if (!isValidObjectId(req.params.id)) return bad(res, "Invalid user id");
-  const user = await User.findByIdAndUpdate(req.params.id, { $inc: { tokenVersion: 1 } }, { new: true, projection: PUBLIC }).lean();
+  const user = await User.findByIdAndUpdate(req.params.id, { $inc: { tokenVersion: 1 } }, { returnDocument: "after", projection: PUBLIC }).lean();
   if (!user) return res.status(404).json({ error: "User not found" });
   event(req, user._id, "revoked");
   res.json(user);
@@ -88,7 +88,7 @@ router.patch("/:id", async (req, res) => {
     events.push("mfa_reset");
   }
   const update = { $set, ...(Object.keys($unset).length && { $unset }), ...(revoke && { $inc: { tokenVersion: 1 } }) };
-  const user = await User.findByIdAndUpdate(req.params.id, update, { new: true, projection: PUBLIC }).lean();
+  const user = await User.findByIdAndUpdate(req.params.id, update, { returnDocument: "after", projection: PUBLIC }).lean();
   if (!user) return res.status(404).json({ error: "User not found" });
   events.forEach(r => event(req, user._id, r));
   res.json(user);

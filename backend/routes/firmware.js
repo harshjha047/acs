@@ -167,7 +167,7 @@ router.post("/rollouts/:id/:op", deploy, async (req, res) => {
   const updated = await Rollout.findOneAndUpdate(
     { _id: rollout._id, status: rollout.status },
     { $set: op.set(rollout), $push: { history: { op: req.params.op, by: req.user.id, at: new Date(), note } } },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
   if (!updated) throw err(409, "Rollout changed; reload");
   res.json(updated);

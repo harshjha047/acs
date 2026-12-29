@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")"
 env_get() { sed -n "s/^$1=//p" .env | tail -1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//'; }
 for k in MONGO_USER MONGO_PASS BACKUP_DIR BACKUP_KEEP_DAYS BACKUP_RSYNC_TARGET BACKUP_RCLONE_TARGET BACKUP_REMOTE_KEEP_DAYS; do
