@@ -43,7 +43,6 @@ export default function TasksCard({ deviceId }) {
     load();
   });
 
-  // The dialog stays outside the card, because the card's style would trap it.
   return (
     <>
       <Card title="Waiting tasks">

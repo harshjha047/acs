@@ -4,6 +4,8 @@
 - Release file lives in GenieACS FS (GridFS in the `genieacs` DB, so it is in backups). CPEs fetch it from `http://acs.thediv.in/fw/<file>` (Caddy → genieacs-fs; `GENIEACS_FS_URL_PREFIX`).
 - A push queues an NBI `download` task (FileType `1 Firmware Upgrade Image`). Behind CGNAT it runs at the next inform (≤ 5 min).
 - Job states: `sent` (task queued) → `downloading` (task taken by device) → `rebooting` (offline) → `applied` (device reports the release version) | `failed` (CWMP fault, rebooted on old version, no upgrade in `FIRMWARE_APPLY_TIMEOUT_MIN` (60), not picked up in `FIRMWARE_PICKUP_TIMEOUT_H` (24)) | `skipped` (not eligible at send time, or rollout halted).
+- A job is marked `failed` or `skipped` only after GenieACS confirms that its task is gone. If GenieACS is down or the router is in a session, it is tried again every minute.
+- A job left in `queued` for 5 minutes (API restart, lost answer) is checked in GenieACS: if the task is there it is followed, if the router may have taken it the job goes to `downloading`, otherwise it is freed.
 - Eligibility: same manufacturer/product class, profile `supportsFirmwareUpgrade`, current version known and ≠ target, in from-versions (if set), hardware version in list (if set), no provisioning in progress, no other active job.
 
 ## Before the first push
@@ -23,8 +25,9 @@
 ## Rollout
 - Tag canary devices (`canary`), New rollout → target tags, waves `5,50,500,0` (0 = rest), max fail % (default 5), window (default 01:00–05:00 IST), reason.
 - Only online devices are picked, at most `FIRMWARE_MAX_SEND` (20) per minute.
+- At most `FIRMWARE_MAX_ACTIVE` (5) routers update at the same time, counting all rollouts and single upgrades. A wave of 50 therefore starts 5 routers and adds one each time one finishes. Raise it only after an image has proven itself.
 - Each wave pauses when done. Check the wave (Details), then Promote.
-- Auto-halt when failed / (applied + failed) > max fail %. Halt cancels tasks not yet picked up; devices already downloading continue.
+- Auto-halt when failed / (applied + failed) > max fail %. Halt cancels tasks not yet picked up; if GenieACS does not confirm, the job stays `sent` and the cancel is tried again every minute. Devices already downloading continue.
 
 ## Halt criteria (manual)
 - Any device not back online 30 min after Downloading.

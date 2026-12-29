@@ -23,7 +23,7 @@ async function sha256(file) {
 }
 
 function Progress({ jobs = {} }) {
-  const parts = [["applied", "bg-ok"], ["failed", "bg-bad"], ["downloading", "bg-warn"], ["rebooting", "bg-warn"], ["sent", "bg-warn/50"], ["skipped", "bg-line"]];
+  const parts = [["applied", "bg-ok"], ["failed", "bg-bad"], ["downloading", "bg-warn"], ["rebooting", "bg-warn"], ["sent", "bg-warn/50"], ["queued", "bg-warn/50"], ["skipped", "bg-line"]];
   const total = parts.reduce((n, [k]) => n + (jobs[k] || 0), 0);
   if (!total) return <span className="text-xs text-ink-3">no devices yet</span>;
   return (
@@ -31,7 +31,7 @@ function Progress({ jobs = {} }) {
       <div className="flex h-2 w-40 overflow-hidden rounded-full bg-canvas">
         {parts.map(([k, c]) => jobs[k] ? <span key={k} className={c} style={{ width: `${(jobs[k] * 100) / total}%` }} /> : null)}
       </div>
-      <span className="text-xs text-ink-2">{jobs.applied || 0} ok · {jobs.failed || 0} failed · {(jobs.sent || 0) + (jobs.downloading || 0) + (jobs.rebooting || 0)} running{jobs.skipped ? ` · ${jobs.skipped} skipped` : ""}</span>
+      <span className="text-xs text-ink-2">{jobs.applied || 0} ok · {jobs.failed || 0} failed · {(jobs.queued || 0) + (jobs.sent || 0) + (jobs.downloading || 0) + (jobs.rebooting || 0)} running{jobs.skipped ? ` · ${jobs.skipped} skipped` : ""}</span>
     </div>
   );
 }
@@ -251,7 +251,7 @@ export default function Firmware() {
           <Button variant="secondary" onClick={() => setHalt(null)}>Cancel</Button>
           <Button variant="danger" disabled={!halt?.note.trim()} loading={busy} onClick={() => op(halt.r, "halt", halt.note)}>Halt</Button>
         </>}>
-        <p className="mb-3 text-xs text-ink-2">Stops new devices and cancels downloads not yet picked up. Devices already downloading continue.</p>
+        <p className="mb-3 text-xs text-ink-2">Stops new devices and cancels downloads not yet picked up. If GenieACS does not confirm a cancel, it is tried again every minute. Devices already downloading continue.</p>
         <input className={input} placeholder="Reason (required)" value={halt?.note || ""} onChange={e => setHalt({ ...halt, note: e.target.value })} />
       </Modal>
 
