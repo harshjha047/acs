@@ -36,7 +36,7 @@ export default function FirmwareCard({ deviceId, serial, user }) {
     try {
       if (modal === "push") {
         const { data } = await api.post(`/devices/${deviceId}/firmware`, { releaseId: form.releaseId, reason: form.reason });
-        toast(data.state === "downloading" ? "Download started on the device" : "Queued. It starts at the next check-in.", data.state === "downloading" ? "ok" : "warn");
+        toast({ downloading: "Download started on the device", queued: "GenieACS did not answer. Checking again in a few minutes." }[data.state] || "Queued. It starts at the next check-in.", data.state === "downloading" ? "ok" : "warn");
       } else {
         await api.post(`/devices/${deviceId}/factory-reset`, form);
         toast("Factory reset queued. Expect the device offline for a few minutes.", "warn");

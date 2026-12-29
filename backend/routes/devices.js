@@ -571,6 +571,8 @@ router.post("/:id/firmware", requirePerm("firmware.deploy"), once("reset"), asyn
   if (await FirmwareJob.exists({ device: req.device._id, state: { $in: fw.ACTIVE } })) return res.status(409).json({ error: "A firmware upgrade is already in progress for this device" });
   const check = fw.eligibility(req.device, release, { profile: await fwRunner.profileOf(req.device), hardwareVersion: await fwRunner.hardwareVersion(req.device) });
   if (!check.ok) return res.status(422).json({ error: check.reason });
+  const full = await fwRunner.limitReached();
+  if (full) return res.status(409).json({ error: full });
   const job = await FirmwareJob.create({ release: release._id, device: req.device._id, requestedBy: req.user.id });
   const r = await fwRunner.send({ ...job.toObject(), reason }, release, { connectionRequest: true, user: req.user.id });
   if (r.state === "failed" || r.state === "skipped") return res.status(r.state === "failed" ? 502 : 422).json({ error: r.error, state: r.state });

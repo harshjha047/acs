@@ -101,6 +101,7 @@ services:
       MFA_ENC_KEY: ${MFA_ENC_KEY:-}
       MFA_ISSUER: ${MFA_ISSUER:-DIV ACS}
       PERMS_GRANT: ${PERMS_GRANT:-}
+      FIRMWARE_MAX_ACTIVE: ${FIRMWARE_MAX_ACTIVE:-5}
     volumes:
       - ${BACKUP_DIR:-/opt/acs/backups}:/backups:ro
     depends_on:

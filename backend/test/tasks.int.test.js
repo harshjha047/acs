@@ -15,16 +15,30 @@ const oid = () => String(new mongoose.Types.ObjectId());
 const ago = h => new Date(Date.now() - h * H);
 
 // Answers like GenieACS 1.2.16: 404 for a missing task, 503 while the router is in a session, 200 for any fault id.
-const nbi = { devices: [], tasks: [], faults: [], deletes: [], mode: "ok" };
+const nbi = { devices: [], tasks: [], faults: [], deletes: [], posts: 0, post: "ok", mode: "ok" };
 const fake = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  const [, kind, id] = url.pathname.split("/").map(decodeURIComponent);
+  const [, kind, id, sub] = url.pathname.split("/").map(decodeURIComponent);
   const send = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body ?? null)); };
   if (nbi.mode === "down") return req.socket.destroy();
   if (req.method === "GET") {
     const q = JSON.parse(url.searchParams.get("query") || "{}");
     const rows = nbi[kind].filter(r => (!q._id || r._id === q._id) && (!q.device || r.device === q.device || r._id.startsWith(`${q.device}:`)));
     return send(200, Number(url.searchParams.get("skip")) ? [] : rows);
+  }
+  if (req.method === "POST" && sub === "tasks") {
+    let raw = "";
+    req.on("data", c => { raw += c; });
+    req.on("end", () => {
+      nbi.posts++;
+      if (nbi.post === "refuse") return send(400, "no");
+      if (nbi.post === "lost before") return req.socket.destroy();
+      const task = { _id: oid(), device: id, timestamp: new Date().toISOString(), ...JSON.parse(raw) };
+      nbi.tasks.push(task);
+      nbi.afterPost?.(task);
+      return nbi.post === "lost after" ? req.socket.destroy() : send(202, task);
+    });
+    return;
   }
   if (req.method !== "DELETE") return send(405);
   nbi.deletes.push(`${kind}/${id}`);
@@ -50,6 +64,9 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   const Alert = require("../models/Alert");
   const User = require("../models/User");
   const FirmwareJob = require("../models/FirmwareJob");
+  const Release = require("../models/FirmwareRelease");
+  const Rollout = require("../models/FirmwareRollout");
+  const DeviceProfile = require("../models/DeviceProfile");
   const monitor = require("../lib/monitor");
   const firmware = require("../lib/firmwareRunner");
   const provisioner = require("../lib/provisioner");
@@ -57,6 +74,7 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   const app = express();
   app.use(express.json());
   app.use("/devices", require("../routes/devices"));
+  app.use("/firmware", require("../routes/firmware"));
   app.use((err, req, res, next) => res.status(err.status || 502).json({ error: err.message }));
   const api = app.listen(0);
   t.after(async () => {
@@ -74,8 +92,8 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     tokens[role] = jwt.sign({ id: u._id, tv: 0 }, process.env.JWT_SECRET);
     if (role === "admin") admin = u._id;
   }
-  const call = async (role, path, body) => {
-    const res = await fetch(`http://127.0.0.1:${api.address().port}/devices${path}`, {
+  const call = async (role, path, body, base = "/devices") => {
+    const res = await fetch(`http://127.0.0.1:${api.address().port}${base}${path}`, {
       method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${tokens[role]}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body)
     });
     return { status: res.status, body: await res.json() };
@@ -102,8 +120,9 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   const pending = (r, action, hours, taskId) => AuditLog.create({ user: admin, device: r.device._id, action, timestamp: ago(hours), details: { reason: "test", ...(taskId && { taskId }) } });
   const read = log => AuditLog.findById(log._id).lean();
   const reset = async () => {
-    Object.assign(nbi, { devices: [], tasks: [], faults: [], deletes: [], mode: "ok" });
-    await Promise.all([Device, AuditLog, Alert, FirmwareJob].map(m => m.deleteMany({})));
+    Object.assign(nbi, { devices: [], tasks: [], faults: [], deletes: [], posts: 0, post: "ok", afterPost: null, mode: "ok" });
+    delete process.env.FIRMWARE_MAX_ACTIVE;
+    await Promise.all([Device, AuditLog, Alert, FirmwareJob, Release, Rollout, DeviceProfile].map(m => m.deleteMany({})));
   };
   const step = (name, fn) => t.test(name, async () => { await reset(); await fn(); });
 
@@ -331,6 +350,241 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     assert.equal((await read(reboot)).result, "pending");
     const logs = await AuditLog.find({ action: "task_cancel" }).lean();
     assert.deepEqual(logs.map(l => [l.result, l.details.reason]), [["failed", "stop"], ["failed", "stop"]]);
+  });
+
+  // ---- Firmware ----
+  const min = m => m / 60;
+  const jobOf = r => FirmwareJob.findOne({ device: r.device._id }).lean();
+  const release = async () => {
+    await DeviceProfile.create({ manufacturer: "Test", productClass: "Test", supportsFirmwareUpgrade: true });
+    return Release.create({ manufacturer: "Test", productClass: "Test", version: "2", fileName: "fw2.bin", sha256: "a".repeat(64), fileSize: 1, status: "approved", uploadedBy: admin });
+  };
+  const rollout = (rel, extra = {}) => Rollout.create({ release: rel._id, waves: [0], reason: "test", window: { start: "00:00", end: "00:00" }, status: "running", createdBy: admin, ...extra });
+  const fwRouter = async (opts) => {
+    const r = await router(opts);
+    await Device.updateOne({ _id: r.device._id }, { $set: { softwareVersion: "1", lastInformAt: ago(opts?.informed || 0) } });
+    return r;
+  };
+  // A job in GenieACS that was sent `hours` ago.
+  async function sentJob(r, rel, hours, extra = {}) {
+    const taskId = queue(r, "download", { fileName: rel.fileName });
+    const push = await pending(r, "firmware_push", hours, taskId);
+    const job = await FirmwareJob.create({ release: rel._id, device: r.device._id, state: "sent", sentAt: ago(hours), taskId, auditId: push._id, toVersion: "2", ...extra });
+    return { taskId, push, job };
+  }
+  const age = (job, hours) => FirmwareJob.collection.updateOne({ _id: job._id }, { $set: { updatedAt: ago(hours), createdAt: ago(hours) } });
+
+  await step("firmware: not picked up in time, task is cancelled before it is marked failed", async () => {
+    const r = await fwRouter({ informed: 30 });
+    const { push } = await sentJob(r, await release(), 25);
+    await firmware.tick();
+    assert.equal(nbi.tasks.length, 0);
+    assert.match((await jobOf(r)).error, /Not picked up within 24 h/);
+    assert.deepEqual([(await jobOf(r)).state, (await read(push)).result], ["failed", "failed"]);
+  });
+
+  for (const mode of ["down", "busy", "refuse"]) {
+    await step(`firmware: GenieACS ${mode}, a timed-out job is not failed and is retried`, async () => {
+      const r = await fwRouter({ informed: 30 });
+      const { push } = await sentJob(r, await release(), 25);
+      nbi.mode = mode;
+      await firmware.tick();
+      assert.deepEqual([(await jobOf(r)).state, (await read(push)).result, nbi.tasks.length], ["sent", "pending", 1]);
+      nbi.mode = "ok";
+      await firmware.tick();
+      assert.deepEqual([(await jobOf(r)).state, (await read(push)).result, nbi.tasks.length], ["failed", "failed", 0]);
+    });
+  }
+
+  await step("firmware: the router took the task just before the cancel, so it is followed, not failed", async () => {
+    const r = await fwRouter();
+    await sentJob(r, await release(), 25);
+    nbi.mode = "race";
+    await firmware.tick();
+    const job = await jobOf(r);
+    assert.deepEqual([job.state, job.error, job.finishedAt], ["downloading", undefined, undefined]);
+    nbi.mode = "ok";
+    await Device.updateOne({ _id: r.device._id }, { $set: { softwareVersion: "2" } });
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "applied");
+  });
+
+  await step("firmware: a fault or a download that never finishes is cancelled before it is marked failed", async () => {
+    const rel = await release();
+    const [a, b] = [await fwRouter(), await fwRouter()];
+    const one = await sentJob(a, rel, 1);
+    fault(a, one.taskId, "cwmp.9010");
+    await sentJob(b, rel, 3, { state: "downloading", executedAt: ago(2) });
+    nbi.mode = "busy";
+    await firmware.tick();
+    assert.deepEqual([(await jobOf(a)).state, (await jobOf(b)).state, nbi.tasks.length], ["sent", "downloading", 2]);
+    nbi.mode = "ok";
+    await firmware.tick();
+    assert.match((await jobOf(a)).error, /9010/);
+    assert.match((await jobOf(b)).error, /No upgrade within 60 min/);
+    assert.deepEqual([nbi.tasks, nbi.faults], [[], []]);
+  });
+
+  for (const mode of ["down", "busy", "refuse"]) {
+    await step(`firmware halt: GenieACS ${mode}, the download stays open and is cancelled on the next run`, async () => {
+      const rel = await release();
+      const r = await fwRouter();
+      const ro = await rollout(rel);
+      const { push } = await sentJob(r, rel, min(5), { rollout: ro._id, wave: 0 });
+      nbi.mode = mode;
+      assert.equal((await call("admin", `/rollouts/${ro._id}/halt`, { note: "bad image" }, "/firmware")).body.status, "halted");
+      await firmware.tick();
+      assert.deepEqual([(await jobOf(r)).state, (await read(push)).result, nbi.tasks.length], ["sent", "pending", 1]);
+      nbi.mode = "ok";
+      await firmware.tick();
+      assert.deepEqual([(await jobOf(r)).state, (await jobOf(r)).error, nbi.tasks.length], ["skipped", "Rollout halted", 0]);
+    });
+  }
+
+  await step("firmware halt: a router that already took the download is followed to its end", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    const ro = await rollout(rel);
+    await sentJob(r, rel, min(5), { rollout: ro._id, wave: 0 });
+    nbi.tasks = [];
+    await call("admin", `/rollouts/${ro._id}/halt`, { note: "stop" }, "/firmware");
+    assert.equal((await jobOf(r)).state, "sent");
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "downloading");
+  });
+
+  await step("firmware limit: a big wave never has more than 5 routers updating, and one failure stops it", async () => {
+    const rel = await release();
+    const routers = [];
+    for (let i = 0; i < 12; i++) routers.push(await fwRouter());
+    const ro = await rollout(rel);
+    for (let i = 0; i < 3; i++) await firmware.tick();
+    assert.deepEqual([nbi.posts, nbi.tasks.length], [5, 5]);
+
+    // One router finishes: exactly one more may start.
+    const [first, second] = await FirmwareJob.find().sort({ _id: 1 }).lean();
+    nbi.tasks = nbi.tasks.filter(x => x._id !== first.taskId);
+    await Device.updateOne({ _id: first.device }, { $set: { softwareVersion: "2" } });
+    await firmware.tick();
+    assert.equal(nbi.posts, 6);
+
+    // One router fails: the rollout stops and nothing new is sent.
+    const bad = nbi.tasks.find(x => x._id === second.taskId);
+    fault({ id: bad.device }, bad._id, "cwmp.9010");
+    await firmware.tick();
+    assert.deepEqual([(await Rollout.findById(ro._id).lean()).status, nbi.posts, nbi.tasks.length], ["halted", 6, 0]);
+  });
+
+  await step("firmware limit: is a setting, is shared by all rollouts, and a wrong value means 5", async () => {
+    const rel = await release();
+    for (let i = 0; i < 12; i++) await fwRouter();
+    process.env.FIRMWARE_MAX_ACTIVE = "2";
+    await rollout(rel);
+    await rollout(rel);
+    await firmware.tick();
+    assert.equal(nbi.posts, 2);
+    for (const wrong of ["abc", "0", "-1", "2.5"]) {
+      process.env.FIRMWARE_MAX_ACTIVE = wrong;
+      await firmware.tick();
+      assert.equal(nbi.posts, 5, wrong);
+    }
+  });
+
+  await step("firmware limit: covers a single upgrade too", async () => {
+    const rel = await release();
+    const [a, b] = [await fwRouter(), await fwRouter()];
+    process.env.FIRMWARE_MAX_ACTIVE = "1";
+    const push = r => call("admin", `/${r.device._id}/firmware`, { releaseId: String(rel._id), reason: "bench" });
+    assert.equal((await push(a)).status, 202);
+    const refused = await push(b);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /limit is 1/);
+    assert.deepEqual([nbi.posts, await FirmwareJob.countDocuments()], [1, 1]);
+  });
+
+  await step("firmware: halting while a wave is being sent stops the rest", async () => {
+    const rel = await release();
+    for (let i = 0; i < 4; i++) await fwRouter();
+    const ro = await rollout(rel);
+    let halted;
+    nbi.afterPost = () => { halted ??= firmware.halt(ro, { by: admin, note: "stop" }); };
+    await firmware.tick();
+    await halted;
+    await firmware.tick();
+    assert.ok(nbi.posts < 4, `${nbi.posts} sent`);
+    assert.equal(nbi.tasks.length, 0);
+    assert.equal(await FirmwareJob.countDocuments({ state: { $ne: "skipped" } }), 0);
+  });
+
+  await step("firmware queued: never sent, so it is freed and can be started again", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    const job = await FirmwareJob.create({ release: rel._id, device: r.device._id });
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "queued", "a new job is left alone");
+    await age(job, min(6));
+    nbi.mode = "down";
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "queued", "GenieACS cannot be asked, so nothing is decided");
+    nbi.mode = "ok";
+    await firmware.tick();
+    assert.deepEqual([(await jobOf(r)).state, (await jobOf(r)).error], ["skipped", "It was never sent to the router. You can start it again."]);
+    assert.equal((await call("admin", `/${r.device._id}/firmware`, { releaseId: String(rel._id), reason: "again" })).status, 202);
+  });
+
+  await step("firmware queued: a rollout picks the freed router again", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    const ro = await rollout(rel);
+    const stuck = await FirmwareJob.create({ release: rel._id, device: r.device._id, rollout: ro._id, wave: 0 });
+    await age(stuck, min(6));
+    await firmware.tick();
+    const job = await jobOf(r);
+    assert.notEqual(String(job._id), String(stuck._id));
+    assert.deepEqual([job.state, nbi.posts], ["sent", 1]);
+  });
+
+  await step("firmware queued: GenieACS has the task, so it is followed and not sent twice", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    nbi.post = "lost after";
+    const res = await call("admin", `/${r.device._id}/firmware`, { releaseId: String(rel._id), reason: "bench" });
+    assert.deepEqual([res.status, res.body.state, (await jobOf(r)).state], [202, "queued", "queued"]);
+    const push = await AuditLog.findOne({ action: "firmware_push" }).lean();
+    assert.equal(push.result, "pending");
+    await age(await jobOf(r), min(6));
+    await firmware.tick();
+    const job = await jobOf(r);
+    assert.deepEqual([job.state, job.taskId, nbi.posts], ["sent", nbi.tasks[0]._id, 1]);
+    assert.equal((await read(push)).details.taskId, job.taskId);
+  });
+
+  await step("firmware queued: the router checked in after the send, so it may be updating", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    const job = await FirmwareJob.create({ release: rel._id, device: r.device._id, sentAt: ago(min(20)), toVersion: "2" });
+    await age(job, min(20));
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "downloading");
+    await Device.updateOne({ _id: r.device._id }, { $set: { softwareVersion: "2" } });
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "applied");
+  });
+
+  await step("firmware send: a lost answer stops the wave, a clear refusal is a failure", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    await fwRouter();
+    await rollout(rel);
+    nbi.post = "lost before";
+    await firmware.tick();
+    assert.deepEqual([nbi.posts, (await FirmwareJob.find().lean()).map(j => j.state)], [1, ["queued"]]);
+
+    await FirmwareJob.deleteMany({});
+    await Rollout.deleteMany({});
+    nbi.post = "refuse";
+    const res = await call("admin", `/${r.device._id}/firmware`, { releaseId: String(rel._id), reason: "bench" });
+    assert.deepEqual([res.status, (await jobOf(r)).state], [502, "failed"]);
   });
 
   await step("short device list: nothing removed, one alert, closes when the list is back", async () => {

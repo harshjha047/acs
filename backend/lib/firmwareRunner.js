@@ -6,11 +6,17 @@ const Release = require("../models/FirmwareRelease");
 const Rollout = require("../models/FirmwareRollout");
 const Job = require("../models/FirmwareJob");
 const fw = require("./firmware");
-const { settle } = require("./taskResult");
+const { settle, cancel } = require("./taskResult");
 
 const env = (k, d) => Number(process.env[k] || d);
 const TZ = () => process.env.FIRMWARE_WINDOW_TZ || "Asia/Kolkata";
 const MAX_SEND = () => env("FIRMWARE_MAX_SEND", 20);
+// A wrong value must never mean "no limit".
+const MAX_ACTIVE = () => {
+  const n = env("FIRMWARE_MAX_ACTIVE", 5);
+  return Number.isInteger(n) && n > 0 ? n : 5;
+};
+const STUCK_MS = 5 * 60e3;
 const APPLY_MS = () => env("FIRMWARE_APPLY_TIMEOUT_MIN", 60) * 60e3;
 const PICKUP_MS = () => env("FIRMWARE_PICKUP_TIMEOUT_H", 24) * 3600e3;
 const HW_PATHS = ["InternetGatewayDevice.DeviceInfo.HardwareVersion", "Device.DeviceInfo.HardwareVersion"];
@@ -26,15 +32,15 @@ async function hardwareVersion(device) {
   return null;
 }
 
-async function clearTask(genieacsDeviceId, taskId) {
-  if (!taskId) return;
-  await genie.deleteTask(taskId).catch(() => false);
-  if (genieacsDeviceId) await genie.deleteFault(`${genieacsDeviceId}:task_${taskId}`).catch(() => false);
+// Error text when the limit of routers updating at once is reached, otherwise null.
+async function limitReached() {
+  const active = await Job.countDocuments({ state: { $in: fw.ACTIVE } });
+  return active >= MAX_ACTIVE() ? `${active} routers are updating now and the limit is ${MAX_ACTIVE()}. Try again when one has finished.` : null;
 }
 
-async function finishJob(job, patch, genieacsDeviceId) {
+// Cancel the GenieACS task before calling this with a final state.
+async function finishJob(job, patch) {
   await Job.updateOne({ _id: job._id }, { $set: patch });
-  if (patch.state === "failed") await clearTask(genieacsDeviceId, job.taskId);
   if (job.auditId && ["applied", "failed", "skipped"].includes(patch.state)) {
     await AuditLog.updateOne({ _id: job.auditId }, {
       $set: { result: patch.state === "applied" ? "success" : "failed", "details.state": patch.state, ...(patch.error && { errorMessage: patch.error }) }
@@ -54,6 +60,8 @@ async function send(job, release, { connectionRequest = false, user } = {}) {
     details: { release: release._id, fileName: release.fileName, from: device.softwareVersion, to: release.version, rollout: job.rollout || undefined, wave: job.wave ?? undefined, reason: job.reason }
   });
   const base = { auditId: log._id, fromVersion: device.softwareVersion, toVersion: release.version, sentAt: new Date() };
+  // Saved first, so a restart in the middle of sending leaves a trace for settleQueued.
+  await Job.updateOne({ _id: job._id }, { $set: base });
   try {
     const { outcome, task } = await genie.download(device.genieacsDeviceId, release.fileName, fw.FILE_TYPE, { connectionRequest, timeout: 8000 });
     const patch = { ...base, taskId: task?._id, state: outcome === "success" ? "downloading" : "sent", ...(outcome === "success" && { executedAt: new Date() }) };
@@ -61,9 +69,30 @@ async function send(job, release, { connectionRequest = false, user } = {}) {
     await AuditLog.updateOne({ _id: log._id }, { $set: { "details.taskId": task?._id, "details.outcome": outcome } });
     return patch;
   } catch (err) {
+    // No clear answer: GenieACS may have the task. The job stays queued and settleQueued finds out.
+    if (!(err.status < 500)) {
+      console.error("firmware: no clear answer from GenieACS, will check:", err.message);
+      return { state: "queued" };
+    }
     await finishJob({ ...job, auditId: log._id }, { ...base, state: "failed", error: err.message, finishedAt: new Date() });
     return { state: "failed", error: err.message };
   }
+}
+
+// A job left in "queued" by an API restart or a lost answer.
+async function settleQueued(job) {
+  const [device, release] = await Promise.all([Device.findById(job.device, "genieacsDeviceId lastInformAt").lean(), Release.findById(job.release, "fileName").lean()]);
+  const task = device && release && (await genie.getTasks(device.genieacsDeviceId)).find(t => t.name === "download" && t.fileName === release.fileName);
+  if (task) {
+    await Job.updateOne({ _id: job._id }, { $set: { state: "sent", taskId: task._id, sentAt: job.sentAt || job.createdAt, toVersion: job.toVersion || release.version } });
+    if (job.auditId) await AuditLog.updateOne({ _id: job.auditId }, { $set: { "details.taskId": task._id } });
+    return;
+  }
+  // The router checked in after we sent it, so it may have the image already.
+  if (job.sentAt && device?.lastInformAt > job.sentAt) return Job.updateOne({ _id: job._id }, { $set: { state: "downloading", executedAt: job.sentAt } });
+  await finishJob(job, { state: "skipped", error: "It was never sent to the router. You can start it again.", finishedAt: new Date() });
+  // A rollout takes each router once, so drop the record and let it pick this router again.
+  if (job.rollout) await Job.deleteOne({ _id: job._id });
 }
 
 async function check(job, now) {
@@ -73,15 +102,26 @@ async function check(job, now) {
     const id = device.genieacsDeviceId;
     const [tasks, faults] = await Promise.all([
       job.state === "sent" ? genie.getTasks(id) : [],
-      genie.getFaults(id).catch(() => [])
+      genie.getFaults(id)
     ]);
     taskPending = tasks.some(t => String(t._id) === String(job.taskId));
     fault = faults.find(f => f._id === `${id}:task_${job.taskId}`) || null;
   }
   const next = fw.nextJobState(job, { device, taskPending, fault, now, applyTimeoutMs: APPLY_MS(), pickupTimeoutMs: PICKUP_MS() });
   if (!next) return null;
-  if (fw.TERMINAL.includes(next.state)) await finishJob(job, next, device?.genieacsDeviceId);
-  else await Job.updateOne({ _id: job._id }, { $set: next });
+  if (fw.TERMINAL.includes(next.state)) {
+    // Throws if GenieACS does not confirm: the job keeps its state and the next run tries again.
+    const result = job.taskId && (await cancel(device?.genieacsDeviceId, job.taskId));
+    if (!(taskPending && !fault && next.state === "failed" && result === "gone")) {
+      await finishJob(job, next);
+      return next.state;
+    }
+    // The router took the task just before the cancel.
+    Object.assign(next, { state: "downloading", executedAt: now });
+    delete next.error;
+    delete next.finishedAt;
+  }
+  await Job.updateOne({ _id: job._id }, { $set: next });
   return next.state;
 }
 
@@ -90,16 +130,26 @@ async function rolloutCounts(rolloutId, wave) {
   return fw.counts(await Job.aggregate([{ $match: match }, { $group: { _id: "$state", n: { $sum: 1 } } }, { $project: { state: "$_id", n: 1 } }]));
 }
 
+// Downloads the routers have not taken yet. Without a confirmed cancel a job stays "sent" and the next run tries again.
+async function cancelWaiting(rolloutId, now) {
+  for (const job of await Job.find({ rollout: rolloutId, state: "sent" }).lean()) {
+    try {
+      const device = await Device.findById(job.device, "genieacsDeviceId").lean();
+      // "gone" means the router took it: check() follows it from there.
+      if ((await cancel(device?.genieacsDeviceId, job.taskId)) === "cancelled") await finishJob(job, { state: "skipped", error: "Rollout halted", finishedAt: now });
+    } catch (err) {
+      console.error("firmware: halt could not cancel a download, will retry:", err.message);
+    }
+  }
+}
+
 async function halt(rollout, { by = null, note }) {
   const now = new Date();
   const res = await Rollout.updateOne({ _id: rollout._id, status: { $in: ["running", "paused", "draft"] } }, {
     $set: { status: "halted", finishedAt: now }, $push: { history: { op: "halt", by, at: now, note } }
   });
   if (!res.modifiedCount) return false;
-  for (const job of await Job.find({ rollout: rollout._id, state: { $in: ["queued", "sent"] } }).lean()) {
-    const cancelled = job.taskId ? await genie.deleteTask(job.taskId).catch(() => false) : true;
-    if (cancelled) await finishJob(job, { state: "skipped", error: "Rollout halted", finishedAt: now });
-  }
+  await cancelWaiting(rollout._id, now);
   return true;
 }
 
@@ -121,11 +171,14 @@ async function advance(rollout, now) {
   if (need > 0 && fw.inWindow(rollout.window, now, TZ())) {
     const devices = await Device.find({ ...filter, online: true }, "_id").sort({ lastInformAt: -1 }).limit(Math.min(need, MAX_SEND())).lean();
     for (const d of devices) {
+      // Asked again for every router: someone may have halted the rollout or started another upgrade meanwhile.
+      if ((await limitReached()) || !(await Rollout.exists({ _id: rollout._id, status: "running" }))) break;
       const job = await Job.create({ rollout: rollout._id, release: release._id, device: d._id, wave: rollout.currentWave, requestedBy: rollout.createdBy })
         .catch(err => (err.code === 11000 ? null : Promise.reject(err)));
       if (!job) continue;
       const r = await send({ ...job.toObject(), reason: rollout.reason }, release, { user: rollout.createdBy });
       if (r.state !== "skipped") need--;
+      if (r.state === "queued") break;
     }
   }
 
@@ -167,6 +220,13 @@ async function firmwareTick(now = new Date()) {
   const out = { checked: 0, rollouts: 0, errors: 0 };
   const guard = async fn => fn().catch(err => { out.errors++; console.error("firmware:", err.message); });
   await guard(async () => {
+    const waiting = await Job.distinct("rollout", { state: "sent", rollout: { $ne: null } });
+    for (const r of await Rollout.find({ _id: { $in: waiting }, status: "halted" }, "_id").lean()) await cancelWaiting(r._id, now);
+  });
+  await guard(async () => {
+    for (const job of await Job.find({ state: "queued", updatedAt: { $lt: new Date(now - STUCK_MS) } }).limit(500).lean()) await guard(() => settleQueued(job));
+  });
+  await guard(async () => {
     for (const job of await Job.find({ state: { $in: ["sent", "downloading", "rebooting"] } }).sort({ sentAt: 1 }).limit(500).lean()) {
       await guard(() => check(job, now));
       out.checked++;
@@ -184,4 +244,4 @@ async function firmwareTick(now = new Date()) {
   return out;
 }
 
-module.exports = { tick: firmwareTick, send, check, finishJob, advance, halt, rolloutCounts, hardwareVersion, profileOf };
+module.exports = { tick: firmwareTick, send, check, finishJob, limitReached, advance, halt, rolloutCounts, hardwareVersion, profileOf };
