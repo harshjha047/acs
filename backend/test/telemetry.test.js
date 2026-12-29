@@ -17,8 +17,8 @@ const realtek = (over = {}) => buildTree({
   [`${W}.X_CT-COM_EponInterfaceConfig.BiasCurrent`]: 5000,
   [`${W}.X_CT-COM_EponInterfaceConfig.Stats.FECError`]: 120,
   [`${PPP}.ConnectionStatus`]: "Connected",
-  [`${PPP}.ExternalIPAddress`]: "10.115.2.46",
-  [`${PPP}.Username`]: "nareshkaka",
+  [`${PPP}.ExternalIPAddress`]: "192.0.2.46",
+  [`${PPP}.Username`]: "demo-user",
   [`${PPP}.Uptime`]: 3500,
   [`${PPP}.Stats.EthernetBytesSent`]: 1000,
   [`${PPP}.Stats.EthernetBytesReceived`]: 5000,
@@ -33,7 +33,7 @@ test("sample extracts Realtek EPON telemetry", () => {
   assert.equal(s.tempC, 45);
   assert.equal(s.fecErrors, 120);
   assert.equal(s.wanUp, true);
-  assert.equal(s.wanIp, "10.115.2.46");
+  assert.equal(s.wanIp, "192.0.2.46");
   assert.equal(s.pppUptime, 3500);
   assert.equal(s.bytesIn, 5000);
   assert.equal(s.bytesOut, 1000);
@@ -47,7 +47,7 @@ test("detect: boot via _lastBoot, IP and firmware change", () => {
     [`${IGD}.DeviceInfo.UpTime`]: 80,
     [`${IGD}.DeviceInfo.SoftwareVersion`]: "V3.3",
     [`${PPP}.ConnectionStatus`]: "Connected",
-    [`${PPP}.ExternalIPAddress`]: "10.115.2.99",
+    [`${PPP}.ExternalIPAddress`]: "192.0.2.99",
     [`${PPP}.Uptime`]: 40
   }, { _lastInform: "2026-10-23T04:30:04Z", _lastBoot: "2026-10-23T04:30:04Z" }), profile);
   const types = t.detect(prev, cur).map(e => e.type);

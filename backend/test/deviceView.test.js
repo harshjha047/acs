@@ -35,10 +35,10 @@ const huawei = buildTree({
   [`${IGD}.WANDevice.1.X_HW_GponInterfaceConfig.TXPower`]: "2.10",
   [`${IGD}.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Name`]: "1_TR069_R_VID_100",
   [`${IGD}.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ConnectionStatus`]: "Connected",
-  [`${IGD}.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress`]: "10.1.1.5",
+  [`${IGD}.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress`]: "198.51.100.5",
   [`${IGD}.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Name`]: "2_INTERNET_R_VID_200",
   [`${IGD}.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ConnectionStatus`]: "Connected",
-  [`${IGD}.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ExternalIPAddress`]: "103.1.2.3",
+  [`${IGD}.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.ExternalIPAddress`]: "203.0.113.3",
   [`${IGD}.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username`]: "cust001",
   [`${IGD}.LANDevice.1.WLANConfiguration.1.SSID`]: "Home",
   [`${IGD}.LANDevice.1.WLANConfiguration.1.Enable`]: "1",
@@ -64,7 +64,7 @@ test("summary: IGD Huawei ONT", () => {
   assert.equal(s.uptime, 3600);
   assert.equal(s.wan.primary.kind, "PPPoE");
   assert.equal(s.wan.primary.Username, "cust001");
-  assert.equal(s.wan.primary.ExternalIPAddress, "103.1.2.3");
+  assert.equal(s.wan.primary.ExternalIPAddress, "203.0.113.3");
   assert.equal(s.optical.rxPower.dbm, -19.8);
   assert.equal(s.optical.rxPower.grade, "ok");
   assert.equal(s.optical.rxPower.source, "catalog");
@@ -121,11 +121,11 @@ test("TR-181: PPP WAN resolves IP via LowerLayers", () => {
     "Device.IP.Interface.1.Name": "lan",
     "Device.IP.Interface.2.Name": "wan",
     "Device.IP.Interface.2.LowerLayers": "Device.PPP.Interface.1",
-    "Device.IP.Interface.2.IPv4Address.1.IPAddress": "103.9.9.9"
+    "Device.IP.Interface.2.IPv4Address.1.IPAddress": "203.0.113.9"
   });
   const wan = view.wanConnections(doc);
   const ppp = wan.find(w => w.kind === "PPPoE");
-  assert.equal(ppp.ExternalIPAddress, "103.9.9.9");
+  assert.equal(ppp.ExternalIPAddress, "203.0.113.9");
   assert.equal(ppp.Username, "cust002");
   assert.equal(wan.filter(w => w.kind === "IP").length, 0);
 });

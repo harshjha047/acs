@@ -9,7 +9,7 @@ Maps ONUs to OLT → PON port so the ACS can tell a PON outage from a customer-s
 |---|---|---|
 | `olt` | yes | OLT name (unique) |
 | `pon` | yes* | `EPON0/1`, `0/1`, `0/2/7`. *Or derived from `onu_id` |
-| `onu_id` | one of | `EPON0/1:29` |
+| `onu_id` | one of | `EPON0/1:7` |
 | `serial` / `mac` / `pppoe` | one of | Used to match the ACS device (serial → MAC → serial ending in MAC hex → PPPoE) |
 | `pop`, `olt_vendor`, `olt_model`, `olt_ip`, `pon_type` | no | `pon_type` EPON/GPON/XGS (guessed from `pon`) |
 | `account`, `customer_name`, `phone` | no | Links the customer; creates it when `customer_name` is given |

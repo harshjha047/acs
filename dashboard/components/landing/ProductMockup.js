@@ -55,7 +55,7 @@ export default function ProductMockup() {
 
       <div
         role="img"
-        aria-label="DIV ACS device screen with sample data: ONT DMOA3F2C81D online, health score 94 out of 100, RX power -18.4 dBm, TX power 2.3 dBm, 7 active devices."
+        aria-label="DIV ACS device screen with sample data: ONT DEMO00000001 online, health score 94 out of 100, RX power -18.4 dBm, TX power 2.3 dBm, 7 active devices."
         className="overflow-hidden rounded-[28px] bg-[#2B1B30] px-4 pt-4 min-[860px]:px-10 min-[860px]:pt-10"
         style={DOTS}
       >
@@ -72,7 +72,7 @@ export default function ProductMockup() {
           <div className="min-w-0 flex-1 p-4 min-[860px]:p-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-[20px] font-bold tracking-[-0.02em] text-[#2B1B30]">
-                Device <span className="font-mono font-medium">DMOA3F2C81D</span>
+                Device <span className="font-mono font-medium">DEMO00000001</span>
               </div>
               <div className="flex gap-2 text-[12px] font-semibold">
                 <span className="rounded-[8px] border border-[#E5E0E6] bg-white px-3 py-1.5 text-[#2B1B30]">Refresh live</span>

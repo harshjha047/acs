@@ -32,7 +32,7 @@ export default function TemplateForm({ initial, busy, onSubmit, onCancel }) {
       <fieldset className="grid gap-2">
         <legend className="mb-1 font-mono text-[11px] uppercase tracking-widest text-ink-3">Wi-Fi</legend>
         <div className="grid grid-cols-2 gap-2">
-          <input className={input} placeholder="SSID pattern, e.g. FAB5-{serial4}" value={f.wifi.ssid} onChange={e => setF({ ...f, wifi: { ...f.wifi, ssid: e.target.value } })} />
+          <input className={input} placeholder="SSID pattern, e.g. DEMO-{serial4}" value={f.wifi.ssid} onChange={e => setF({ ...f, wifi: { ...f.wifi, ssid: e.target.value } })} />
           <input className={input} placeholder="5 GHz SSID (blank = SSID-5G)" value={f.wifi.ssid5} onChange={e => setF({ ...f, wifi: { ...f.wifi, ssid5: e.target.value } })} />
         </div>
         <select className={input} value={f.wifi.password} onChange={e => setF({ ...f, wifi: { ...f.wifi, password: e.target.value } })}>

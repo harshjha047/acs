@@ -110,7 +110,7 @@ function Facts() {
     ["TR-069 / CWMP", "Works with standard fiber ONTs and routers"],
     ["EPON · GPON · XGS-PON", "Map every ONU to its OLT and PON port"],
     ["Works behind CGNAT", "Devices check in every 5 minutes"],
-    ["Every action audited", "Who changed what, when, and why"],
+    ["Router actions audited", "Who did what on which router, and when"],
   ];
   return (
     <section aria-label="Key facts" className="border-y border-[#EFEAF0] bg-[#FBF9FB] py-8">
@@ -128,7 +128,7 @@ function Facts() {
 
 function Features() {
   const items = [
-    ["Zero-touch provisioning", "Pre-register a serial, plug the ONT in, and PPPoE, VLAN and Wi-Fi come up from your template. No truck roll.", "#how"],
+    ["Zero-touch provisioning", "Pre-register a serial and plug the ONT in. Its Wi-Fi name, password and your template settings are applied when it first checks in.", "#how"],
     ["Health score & likely cause", "Every device gets a score out of 100 and a plain-English cause with the next step, so support can answer in one call.", "#rootcause"],
     ["Safe firmware rollouts", "Bench test, then canary waves in your night window. The rollout halts itself if failures cross your limit.", "#firmware"],
     ["Remote tools", "Run ping, traceroute and download/upload speed tests from the customer's router, not from your office.", "#tools"],
@@ -248,7 +248,7 @@ function Firmware() {
         </figure>
         <div className="order-1 min-[860px]:order-2">
           <Eyebrow>Firmware</Eyebrow>
-          <h2 className={`${H2S} mt-4`}>Upgrade thousands of ONTs without risking a single one</h2>
+          <h2 className={`${H2S} mt-4`}>Upgrade your ONTs in small, safe waves</h2>
           <p className="mt-5 text-[17px] leading-[1.65] text-[#52465A]">
             A release can&apos;t go out until it&apos;s been applied on a bench device. Then it rolls out in waves you choose, inside your maintenance window, and pauses after each wave so you can check it.
           </p>
@@ -317,9 +317,9 @@ function Noc() {
 
 function How() {
   const steps = [
-    ["Pre-register", "Add the ONT serial and pick a template with the customer's plan, PPPoE and VLAN."],
-    ["Plug in", "The device calls home and is recognised by its serial, even behind CGNAT."],
-    ["Auto-configure", "Internet, Wi-Fi name and password are pushed, and the device is linked to the customer."],
+    ["Pre-register", "Add the ONT serial, link the customer and pick a template."],
+    ["Plug in", "Once the ONT is online it calls home and is recognised by its serial, even behind CGNAT."],
+    ["Auto-configure", "Wi-Fi name, password and template settings are pushed, and the device is linked to the customer."],
     ["Watch & fix", "Health, optical levels and Wi-Fi clients are tracked. Reboot, test or reconfigure in one click."],
   ];
   return (
@@ -327,7 +327,7 @@ function How() {
       <div className={WRAP}>
         <div className="mx-auto max-w-[720px] text-center">
           <Eyebrow>How it works</Eyebrow>
-          <h2 className={`${H2} mt-4`}>From box to browsing, with nobody on site</h2>
+          <h2 className={`${H2} mt-4`}>From box to configured, without typing settings by hand</h2>
         </div>
         <ol className="mt-14 grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(230px,1fr))]">
           {steps.map(([t, d], i) => (
@@ -347,8 +347,8 @@ function ToolsSecurity() {
   const sec = [
     [Lock, "2-step login", "Authenticator app codes"],
     [UserCheck, "Role permissions", "Support, NOC and admin"],
-    [FileText, "Full audit log", "Every change, with a reason"],
-    [Shield, "Encrypted secrets", "Passwords never in plain text"],
+    [FileText, "Audit log", "Router actions, with who and when"],
+    [Shield, "Protected staff logins", "Login passwords are stored only as hashes"],
   ];
   return (
     <section className={PAD}>

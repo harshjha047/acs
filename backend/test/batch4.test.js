@@ -14,7 +14,7 @@ const U = `${IGD}.UploadDiagnostics`;
 
 const igd = (extra = {}) => buildTree({
   [`${IGD}.DeviceInfo.UpTime`]: 100,
-  [`${IGD}.ManagementServer.ConnectionRequestURL`]: "http://10.115.0.10:7547/tr69",
+  [`${IGD}.ManagementServer.ConnectionRequestURL`]: "http://10.0.0.10:7547/tr69",
   [`${IGD}.IPPingDiagnostics.DiagnosticsState`]: "None",
   [`${T}.DiagnosticsState`]: "Complete",
   [`${T}.Host`]: "8.8.8.8",
@@ -22,8 +22,8 @@ const igd = (extra = {}) => buildTree({
   [`${T}.RouteHopsNumberOfEntries`]: 2,
   [`${T}.RouteHops.2.HopHost`]: "8.8.8.8",
   [`${T}.RouteHops.2.HopRTTimes`]: "12.552,12.362,1",
-  [`${T}.RouteHops.1.HopHost`]: "10.115.0.1",
-  [`${T}.RouteHops.1.HopHostAddress`]: "10.115.0.1",
+  [`${T}.RouteHops.1.HopHost`]: "10.0.0.1",
+  [`${T}.RouteHops.1.HopHostAddress`]: "10.0.0.1",
   [`${T}.RouteHops.1.HopRTTimes`]: "2,3,4",
   [`${T}.RouteHops.1.HopErrorCode`]: 0,
   [`${U}.DiagnosticsState`]: "Completed",
@@ -37,7 +37,7 @@ test("traceroute: hops sorted with rtt average", () => {
   const r = diag.read(igd(), "traceroute");
   assert.equal(r.state, "complete");
   assert.equal(r.hopCount, 2);
-  assert.deepEqual(r.hops.map(h => [h.hop, h.host, h.avgMs, h.error]), [[1, "10.115.0.1", 3, null], [2, "8.8.8.8", 12, null]]);
+  assert.deepEqual(r.hops.map(h => [h.hop, h.host, h.avgMs, h.error]), [[1, "10.0.0.1", 3, null], [2, "8.8.8.8", 12, null]]);
 });
 
 test("traceroute: TR-181 field names", () => {
