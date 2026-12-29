@@ -1,3 +1,4 @@
 node_modules
 .env
 genieacs-sim/
+infra/caddy/sites/

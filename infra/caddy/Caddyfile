@@ -45,3 +45,5 @@
 http://{$ACS_DOMAIN} {
 	import acs
 }
+
+import /etc/caddy/sites/*.caddy
