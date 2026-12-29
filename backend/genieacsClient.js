@@ -1,4 +1,5 @@
 const axios = require("axios");
+const { withoutValues } = require("./lib/sensitive");
 
 const nbi = axios.create({ baseURL: process.env.GENIEACS_NBI_URL, timeout: 10000 });
 
@@ -38,7 +39,7 @@ async function queueTasks(genieacsDeviceId, tasks, options = {}) {
 
 async function getFaults(genieacsDeviceId) {
   const { data } = await nbi.get("/faults", { params: { query: JSON.stringify({ device: genieacsDeviceId }) } });
-  return data;
+  return data.map(withoutValues);
 }
 
 async function deleteDevice(genieacsDeviceId) {

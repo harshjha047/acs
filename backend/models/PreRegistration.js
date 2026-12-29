@@ -13,6 +13,7 @@ const PreRegistrationSchema = new Schema({
   status: { type: String, enum: ["waiting", "matched", "cancelled"], default: "waiting", index: true },
   device: { type: Schema.Types.ObjectId, ref: "Device" },
   matchedAt: { type: Date },
+  error: { type: String },
   createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   revealed: [{ _id: false, user: { type: Schema.Types.ObjectId, ref: "User" }, at: Date }]
 }, { timestamps: true });

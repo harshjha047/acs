@@ -24,6 +24,7 @@ function Status({ poll, queued, label }) {
 
 function useDiagnostic(deviceId, kind) {
   const toast = useToast();
+  const allowed = can(useUser(), "diagnostics.run");
   const [queued, setQueued] = useState(false);
   const [checking, setChecking] = useState(false);
   const fetcher = useCallback(() => api.get(`/devices/${deviceId}/diagnostics/${kind}`).then(r => r.data), [deviceId, kind]);
@@ -43,12 +44,14 @@ function useDiagnostic(deviceId, kind) {
   async function check(quiet = false) {
     setChecking(true);
     try {
-      const r = (await api.get(`/devices/${deviceId}/diagnostics/${kind}?live=1`)).data;
+      // Asks the router. Without the permission, or while something is queued for it, the stored result is shown.
+      const r = !allowed ? await fetcher() : await api.get(`/devices/${deviceId}/diagnostics/${kind}?live=1`)
+        .then(res => res.data, err => (err.response?.status === 409 ? fetcher() : Promise.reject(err)));
       poll.setData(r);
       if (!finished(r) && !quiet) toast("No result yet.", "warn", { duration: 2500 });
       return finished(r);
     } catch (err) {
-      toast(apiError(err, "Check failed"), "bad");
+      toast(apiError(err, "Check failed"), errTone(err));
     } finally {
       setChecking(false);
     }
@@ -130,7 +133,7 @@ export default function ToolsPanel({ deviceId }) {
           <div className="flex flex-wrap gap-2">
             <Button loading={speed.poll.polling} disabled={off("download") || (busy && !speed.poll.polling)} onClick={() => speed.run()}>{speed.poll.polling ? "Testing…" : "Download test"}</Button>
             <Button loading={upload.poll.polling} disabled={off("upload") || (busy && !upload.poll.polling)} onClick={() => upload.run()}>{upload.poll.polling ? "Testing…" : "Upload test"}</Button>
-            <Button variant="secondary" loading={speed.checking || upload.checking} onClick={async () => { if (!(await Promise.all([speed.check(true), upload.check(true)])).some(Boolean)) toast("No result yet.", "warn", { duration: 2500 }); }}>Check results</Button>
+            <Button variant="secondary" loading={speed.checking || upload.checking} onClick={async () => { const done = [await speed.check(true), await upload.check(true)]; if (!done.some(Boolean)) toast("No result yet.", "warn", { duration: 2500 }); }}>Check results</Button>
           </div>
           <div className="mt-4 grid gap-1"><Status poll={speed.poll} queued={speed.queued} label="Download" /><Status poll={upload.poll} queued={upload.queued} label="Upload" /></div>
           <Transfer r={speed.poll.data} label="Download" />

@@ -106,6 +106,7 @@ function validateTemplate(body = {}, { partial = false } = {}) {
       path = String(path || "").trim();
       if (!PARAM_PATH.test(path)) throw bad(`Invalid parameter path "${path}"`);
       if (FORBIDDEN_PATH.test(path)) throw bad(`"${path}" is managed by the ACS and cannot be set from a template`);
+      if (value === "(hidden)") throw bad(`Enter the value of "${path}" again: it was hidden from you`);
       if (!TYPES.includes(type)) throw bad(`Type must be one of ${TYPES.join(", ")}`);
       return { path, value: coerce(value, type), type };
     });
@@ -152,7 +153,9 @@ function primaryRadios(radios) {
   return out;
 }
 
-function plan(doc, template, { overrides = {}, ctx = {} } = {}) {
+// `changes` goes to the audit log and the device record, so it names extra parameters without their values.
+// Only a preview for someone who may see secrets asks for `showValues`.
+function plan(doc, template, { overrides = {}, ctx = {}, showValues = false } = {}) {
   const values = [], changes = [], skipped = [];
   let waiting = null;
   const push = (path, value, type, label) => {
@@ -185,7 +188,7 @@ function plan(doc, template, { overrides = {}, ctx = {} } = {}) {
 
   for (const prm of template.params || []) {
     if (get(doc, prm.path) === undefined) skipped.push(`${prm.path}: not on this device`);
-    else push(prm.path, coerce(prm.value, prm.type), prm.type, `${prm.path} → ${prm.value}`);
+    else push(prm.path, coerce(prm.value, prm.type), prm.type, `${prm.path} → ${showValues ? prm.value : "(set)"}`);
   }
   return { values, changes, skipped, waiting };
 }

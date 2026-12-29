@@ -2,6 +2,7 @@ const tones = {
   ok: "bg-ok-bg text-ok",
   warn: "bg-warn-bg text-warn",
   bad: "bg-bad-bg text-bad",
+  plum: "bg-plum/10 text-plum",
   muted: "bg-muted-bg text-muted"
 };
 

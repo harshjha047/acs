@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../../lib/api";
-import { apiError, when, EVENT_LABEL, describeEvent, ACTION_LABEL } from "../../lib/format";
+import { apiError, when, EVENT_LABEL, describeEvent, ACTION_LABEL, RESULT_TONE } from "../../lib/format";
 import Card from "../ui/Card";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
@@ -8,7 +8,6 @@ import { useToast } from "../ui/Toast";
 import useAction from "../../lib/useAction";
 
 const ACTION = ACTION_LABEL;
-const RESULT = { success: "ok", failed: "bad", pending: "warn" };
 
 function describe(e) {
   if (e.type === "note") return e.text;
@@ -79,7 +78,7 @@ export default function TimelinePanel({ deviceId }) {
                   <span className="font-semibold text-plum">
                     {e.type === "note" ? "Note" : e.type === "fault" ? "Fault" : e.type === "system" ? "Device" : e.type === "event" ? EVENT_LABEL[e.event] || e.event : ACTION[e.action] || e.action}
                   </span>
-                  {e.result && <Badge tone={RESULT[e.result]}>{e.result}</Badge>}
+                  {e.result && <Badge tone={RESULT_TONE[e.result]}>{e.result}</Badge>}
                   {e.user && <span className="text-xs text-ink-2">by {e.user}</span>}
                 </div>
                 <p className={`mt-0.5 break-words ${e.type === "fault" ? "text-bad" : "text-ink"}`}>{describe(e)}</p>

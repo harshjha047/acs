@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import api from "../lib/api";
-import { ACTION_LABEL } from "../lib/format";
+import { ACTION_LABEL, RESULT_TONE } from "../lib/format";
 import Shell from "../components/Shell";
 import Card from "../components/ui/Card";
 import Badge from "../components/ui/Badge";
-
-const resultTone = { success: "ok", failed: "bad", pending: "warn" };
 
 export default function Audit() {
   const [logs, setLogs] = useState([]);
@@ -39,7 +37,7 @@ export default function Audit() {
                   <td>{l.user?.name || "—"}</td>
                   <td className="font-mono">{l.device?.serialNumber || "—"}</td>
                   <td>{ACTION_LABEL[l.action] || l.action}</td>
-                  <td><Badge tone={resultTone[l.result]}>{l.result}</Badge></td>
+                  <td><Badge tone={RESULT_TONE[l.result]}>{l.result}</Badge></td>
                 </tr>
               ))}
             </tbody>
