@@ -136,7 +136,7 @@ Restore: `rclone copy gdrive-crypt:mongo-<date>.archive.gz /tmp/ && docker compo
 
 ## Firmware (Batch 6)
 - CPEs download images from `http://$ACS_DOMAIN/fw/<file>` (Caddy → genieacs-fs). `GENIEACS_FS_URL_PREFIX` is set in compose.
-- Optional API env: `FIRMWARE_MAX_MB` (256), `FIRMWARE_WINDOW_TZ` (Asia/Kolkata), `FIRMWARE_MAX_SEND` (20/min), `FIRMWARE_MAX_ACTIVE` (5 routers updating at once), `FIRMWARE_APPLY_TIMEOUT_MIN` (60), `FIRMWARE_PICKUP_TIMEOUT_H` (24).
+- Optional settings in `.env`: `FIRMWARE_MAX_MB` (256), `FIRMWARE_WINDOW_TZ` (Asia/Kolkata), `FIRMWARE_MAX_SEND` (20/min), `FIRMWARE_MAX_ACTIVE` (5 routers updating at once), `FIRMWARE_APPLY_TIMEOUT_MIN` (60), `FIRMWARE_PICKUP_TIMEOUT_H` (24).
 - Enable a model: `docker compose exec api node scripts/setProfile.js "<Mfr>" "<Class>" --firmware on`.
 - Procedure and recovery: `docs/Firmware-Runbook.md`.
 
