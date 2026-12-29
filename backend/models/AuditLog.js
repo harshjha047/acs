@@ -9,7 +9,7 @@ const AuditLogSchema = new Schema({
     required: true
   },
   details: { type: Schema.Types.Mixed },
-  result: { type: String, enum: ["success", "failed", "pending"], default: "pending" },
+  result: { type: String, enum: ["success", "failed", "pending", "cancelled"], default: "pending" },
   errorMessage: { type: String },
   timestamp: { type: Date, default: Date.now }
 });

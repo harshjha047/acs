@@ -26,8 +26,9 @@
 - Tag canary devices (`canary`), New rollout → target tags, waves `5,50,500,0` (0 = rest), max fail % (default 5), window (default 01:00–05:00 IST), reason.
 - Only online devices are picked, at most `FIRMWARE_MAX_SEND` (20) per minute.
 - At most `FIRMWARE_MAX_ACTIVE` (5) routers update at the same time, counting all rollouts and single upgrades. A wave of 50 therefore starts 5 routers and adds one each time one finishes. Raise it only after an image has proven itself.
+- When the window closes, downloads that routers have not picked up are cancelled (2 minutes early, so none is taken after the end). It is not a failure, and the next window can pick those routers again. A router that already took the download finishes it.
 - Each wave pauses when done. Check the wave (Details), then Promote.
-- Auto-halt when failed / (applied + failed) > max fail %. Halt cancels tasks not yet picked up; if GenieACS does not confirm, the job stays `sent` and the cancel is tried again every minute. Devices already downloading continue.
+- Auto-halt when failed / (applied + failed) > max fail %, in the current wave or in the whole rollout. So a first failure at the start of a wave halts it, unless max fail % is 100. Halt cancels tasks not yet picked up; if GenieACS does not confirm, the job stays `sent` and the cancel is tried again every minute. Devices already downloading continue.
 
 ## Halt criteria (manual)
 - Any device not back online 30 min after Downloading.

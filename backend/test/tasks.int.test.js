@@ -475,6 +475,133 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     assert.deepEqual([(await Rollout.findById(ro._id).lean()).status, nbi.posts, nbi.tasks.length], ["halted", 6, 0]);
   });
 
+  const jobs = () => FirmwareJob.find().sort({ _id: 1 }).lean();
+  // A window from `from` to `to` minutes from now, in the rollout time zone.
+  const windowAt = (from, to) => {
+    const hm = m => new Date(Date.now() + m * 60e3).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+    return { start: hm(from), end: hm(to) };
+  };
+
+  await step("firmware window: closed, a waiting update is cancelled, not failed, and picked again next time", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    const ro = await rollout(rel, { window: windowAt(-60, 60) });
+    await firmware.tick();
+    const [first] = await jobs();
+    assert.equal(first.state, "sent");
+
+    await Rollout.updateOne({ _id: ro._id }, { $set: { window: windowAt(-60, -1) } });
+    await firmware.tick();
+    assert.deepEqual([nbi.tasks.length, nbi.posts, await FirmwareJob.countDocuments()], [0, 1, 0]);
+    const push = await AuditLog.findById(first.auditId).lean();
+    assert.equal(push.result, "cancelled");
+    assert.match(push.errorMessage, /window closed/);
+    assert.equal((await Rollout.findById(ro._id).lean()).status, "running");
+
+    await Rollout.updateOne({ _id: ro._id }, { $set: { window: windowAt(-1, 60) } });
+    await firmware.tick();
+    assert.deepEqual([(await jobOf(r)).state, nbi.posts], ["sent", 2]);
+  });
+
+  await step("firmware window: closes 2 minutes early, and nothing is sent in that time", async () => {
+    const rel = await release();
+    const [a] = [await fwRouter(), await fwRouter()];
+    const ro = await rollout(rel, { window: windowAt(-60, 1) });
+    await sentJob(a, rel, min(3), { rollout: ro._id, wave: 0 });
+    await firmware.tick();
+    assert.deepEqual([nbi.tasks.length, nbi.posts, await FirmwareJob.countDocuments()], [0, 0, 0]);
+  });
+
+  for (const mode of ["down", "busy", "refuse"]) {
+    await step(`firmware window: closed and GenieACS ${mode}, the update stays open and is cancelled on the next run`, async () => {
+      const rel = await release();
+      const r = await fwRouter();
+      const ro = await rollout(rel, { window: windowAt(-60, -1) });
+      const { push } = await sentJob(r, rel, min(5), { rollout: ro._id, wave: 0 });
+      nbi.mode = mode;
+      await firmware.tick();
+      assert.deepEqual([(await jobOf(r)).state, (await read(push)).result, nbi.tasks.length], ["sent", "pending", 1]);
+      nbi.mode = "ok";
+      await firmware.tick();
+      assert.deepEqual([await jobOf(r), (await read(push)).result, nbi.tasks.length], [null, "cancelled", 0]);
+    });
+  }
+
+  await step("firmware window: closed, a router that already took the update is followed to its end", async () => {
+    const rel = await release();
+    const r = await fwRouter();
+    const ro = await rollout(rel, { window: windowAt(-60, -1) });
+    await sentJob(r, rel, min(5), { rollout: ro._id, wave: 0 });
+    nbi.tasks = [];
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "downloading");
+    await Device.updateOne({ _id: r.device._id }, { $set: { softwareVersion: "2" } });
+    await firmware.tick();
+    assert.equal((await jobOf(r)).state, "applied");
+  });
+
+  await step("firmware window: closed after a lost answer, the task is found and cancelled at once", async () => {
+    const rel = await release();
+    await fwRouter();
+    const ro = await rollout(rel, { window: windowAt(-60, 60) });
+    nbi.post = "lost after";
+    await firmware.tick();
+    assert.deepEqual([(await jobs())[0].state, nbi.tasks.length], ["queued", 1]);
+    await Rollout.updateOne({ _id: ro._id }, { $set: { window: windowAt(-60, -1) } });
+    await firmware.tick();
+    assert.deepEqual([await FirmwareJob.countDocuments(), nbi.tasks.length], [0, 0]);
+  });
+
+  await step("firmware window: a paused rollout is closed too, a single upgrade has no window", async () => {
+    const rel = await release();
+    const [a, b] = [await fwRouter(), await fwRouter()];
+    const ro = await rollout(rel, { window: windowAt(-60, -1), status: "paused" });
+    await sentJob(a, rel, min(5), { rollout: ro._id, wave: 0 });
+    await sentJob(b, rel, min(5));
+    await firmware.tick();
+    assert.deepEqual([await jobOf(a), (await jobOf(b)).state], [null, "sent"]);
+  });
+
+  // `n` finished jobs of a rollout, without routers behind them.
+  const past = (ro, rel, state, n, wave) => FirmwareJob.insertMany(Array.from({ length: n }, () => ({ rollout: ro._id, release: rel._id, device: oid(), state, wave })));
+
+  await step("firmware failure limit: a bad wave halts, although the whole rollout is below the limit", async () => {
+    const rel = await release();
+    await fwRouter();
+    const ro = await rollout(rel, { waves: [100, 50], currentWave: 1 });
+    await past(ro, rel, "applied", 100, 0);
+    await past(ro, rel, "applied", 9, 1);
+    await past(ro, rel, "failed", 1, 1);
+    await firmware.tick();
+    const after = await Rollout.findById(ro._id).lean();
+    assert.deepEqual([after.status, nbi.posts], ["halted", 0]);
+    assert.match(after.history.at(-1).note, /^Wave 2: failure rate 10\.0% > 5%/);
+  });
+
+  await step("firmware failure limit: the whole rollout still counts, although the wave is clean", async () => {
+    const rel = await release();
+    await fwRouter();
+    const ro = await rollout(rel, { waves: [10, 50], currentWave: 1 });
+    await past(ro, rel, "applied", 8, 0);
+    await past(ro, rel, "failed", 2, 0);
+    await past(ro, rel, "applied", 5, 1);
+    await firmware.tick();
+    const after = await Rollout.findById(ro._id).lean();
+    assert.equal(after.status, "halted");
+    assert.match(after.history.at(-1).note, /^Whole rollout: failure rate 13\.3%/);
+  });
+
+  await step("firmware failure limit: below the limit in both, the rollout goes on", async () => {
+    const rel = await release();
+    await fwRouter();
+    const ro = await rollout(rel, { waves: [10, 50], currentWave: 1, maxFailPct: 20 });
+    await past(ro, rel, "applied", 10, 0);
+    await past(ro, rel, "applied", 9, 1);
+    await past(ro, rel, "failed", 1, 1);
+    await firmware.tick();
+    assert.deepEqual([(await Rollout.findById(ro._id).lean()).status, nbi.posts], ["running", 1]);
+  });
+
   await step("firmware limit: is a setting, is shared by all rollouts, and a wrong value means 5", async () => {
     const rel = await release();
     for (let i = 0; i < 12; i++) await fwRouter();

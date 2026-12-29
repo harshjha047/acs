@@ -19,6 +19,8 @@ const MAX_ACTIVE = () => {
 const STUCK_MS = 5 * 60e3;
 const APPLY_MS = () => env("FIRMWARE_APPLY_TIMEOUT_MIN", 60) * 60e3;
 const PICKUP_MS = () => env("FIRMWARE_PICKUP_TIMEOUT_H", 24) * 3600e3;
+// Closes 2 minutes early: this check runs once a minute, and no router may take an update after the window.
+const windowOpen = (r, now) => [0, 2].every(min => fw.inWindow(r.window, new Date(+now + min * 60e3), TZ()));
 const HW_PATHS = ["InternetGatewayDevice.DeviceInfo.HardwareVersion", "Device.DeviceInfo.HardwareVersion"];
 
 const profileOf = d => DeviceProfile.findOne({ manufacturer: d.manufacturer, productClass: d.productClass }).lean();
@@ -131,14 +133,21 @@ async function rolloutCounts(rolloutId, wave) {
 }
 
 // Downloads the routers have not taken yet. Without a confirmed cancel a job stays "sent" and the next run tries again.
-async function cancelWaiting(rolloutId, now) {
+async function cancelWaiting(rolloutId, now, windowClosed = false) {
   for (const job of await Job.find({ rollout: rolloutId, state: "sent" }).lean()) {
     try {
       const device = await Device.findById(job.device, "genieacsDeviceId").lean();
       // "gone" means the router took it: check() follows it from there.
-      if ((await cancel(device?.genieacsDeviceId, job.taskId)) === "cancelled") await finishJob(job, { state: "skipped", error: "Rollout halted", finishedAt: now });
+      if ((await cancel(device?.genieacsDeviceId, job.taskId)) !== "cancelled") continue;
+      if (!windowClosed) {
+        await finishJob(job, { state: "skipped", error: "Rollout halted", finishedAt: now });
+        continue;
+      }
+      // A rollout takes each router once, so drop the record and let the next window pick this router again.
+      await Job.deleteOne({ _id: job._id });
+      await AuditLog.updateOne({ _id: job.auditId }, { $set: { result: "cancelled", errorMessage: "The rollout window closed before the router checked in. It can be picked again in the next window." } });
     } catch (err) {
-      console.error("firmware: halt could not cancel a download, will retry:", err.message);
+      console.error("firmware: could not cancel a waiting download, will retry:", err.message);
     }
   }
 }
@@ -157,18 +166,20 @@ async function advance(rollout, now) {
   const release = await Release.findById(rollout.release).lean();
   if (!release || release.status !== "approved") return halt(rollout, { note: "Release is no longer approved" });
   const all = await rolloutCounts(rollout._id);
-  if (fw.shouldHalt(all, rollout.maxFailPct)) {
-    return halt(rollout, { note: `Failure rate ${fw.failPct(all).toFixed(1)}% > ${rollout.maxFailPct}% (${all.failed} failed, ${all.applied} applied)` });
+  const wave = await rolloutCounts(rollout._id, rollout.currentWave);
+  for (const [c, where] of [[wave, `Wave ${rollout.currentWave + 1}`], [all, "Whole rollout"]]) {
+    if (fw.shouldHalt(c, rollout.maxFailPct)) {
+      return halt(rollout, { note: `${where}: failure rate ${fw.failPct(c).toFixed(1)}% > ${rollout.maxFailPct}% (${c.failed} failed, ${c.applied} applied)` });
+    }
   }
 
-  const wave = await rolloutCounts(rollout._id, rollout.currentWave);
   const used = fw.ACTIVE.reduce((n, s) => n + wave[s], 0) + wave.applied + wave.failed;
   let need = fw.waveSize(rollout) - used;
   const done = await Job.distinct("device", { rollout: rollout._id });
   const busy = await Job.distinct("device", { state: { $in: fw.ACTIVE } });
   const filter = fw.candidateFilter(release, rollout, [...done, ...busy]);
 
-  if (need > 0 && fw.inWindow(rollout.window, now, TZ())) {
+  if (need > 0 && windowOpen(rollout, now)) {
     const devices = await Device.find({ ...filter, online: true }, "_id").sort({ lastInformAt: -1 }).limit(Math.min(need, MAX_SEND())).lean();
     for (const d of devices) {
       // Asked again for every router: someone may have halted the rollout or started another upgrade meanwhile.
@@ -219,12 +230,18 @@ async function closeFactoryReset(log, now) {
 async function firmwareTick(now = new Date()) {
   const out = { checked: 0, rollouts: 0, errors: 0 };
   const guard = async fn => fn().catch(err => { out.errors++; console.error("firmware:", err.message); });
+  let stopped = [];
   await guard(async () => {
-    const waiting = await Job.distinct("rollout", { state: "sent", rollout: { $ne: null } });
-    for (const r of await Rollout.find({ _id: { $in: waiting }, status: "halted" }, "_id").lean()) await cancelWaiting(r._id, now);
+    const waiting = await Job.distinct("rollout", { state: { $in: ["queued", "sent"] }, rollout: { $ne: null } });
+    stopped = (await Rollout.find({ _id: { $in: waiting } }, "status window").lean()).filter(r => r.status === "halted" || !windowOpen(r, now));
   });
   await guard(async () => {
-    for (const job of await Job.find({ state: "queued", updatedAt: { $lt: new Date(now - STUCK_MS) } }).limit(500).lean()) await guard(() => settleQueued(job));
+    // Only this loop sends rollout jobs, so a queued one of a stopped rollout is not being sent now and need not wait.
+    const due = [{ updatedAt: { $lt: new Date(now - STUCK_MS) } }, { rollout: { $in: stopped.map(r => r._id) } }];
+    for (const job of await Job.find({ state: "queued", $or: due }).limit(500).lean()) await guard(() => settleQueued(job));
+  });
+  await guard(async () => {
+    for (const r of stopped) await cancelWaiting(r._id, now, r.status !== "halted");
   });
   await guard(async () => {
     for (const job of await Job.find({ state: { $in: ["sent", "downloading", "rebooting"] } }).sort({ sentAt: 1 }).limit(500).lean()) {
