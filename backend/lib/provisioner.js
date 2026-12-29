@@ -4,6 +4,8 @@ const Customer = require("../models/Customer");
 const PreRegistration = require("../models/PreRegistration");
 const Template = require("../models/ProvisioningTemplate");
 const AuditLog = require("../models/AuditLog");
+const User = require("../models/User");
+const { can } = require("./permissions");
 const p = require("./provisioning");
 const { cancel, findFault, faultText } = require("./taskResult");
 
@@ -117,16 +119,28 @@ async function checkQueued(device) {
   return finish(device, "applied", { error: device.provisioning.error });
 }
 
+const LIVE_ROUTER = "This router is already live. Only an admin can apply a template to it.";
+
+function findDevice({ serialNumber, macAddress }, filter = { removedAt: null }) {
+  const or = [
+    ...(serialNumber ? [{ serialNumber: new RegExp(`^${escapeRe(serialNumber)}$`, "i") }] : []),
+    ...(macAddress ? [{ macAddress }] : [])
+  ];
+  return or.length ? Device.findOne({ ...filter, $or: or }) : null;
+}
+
+// Pre-registration is for new routers. For one we knew before, its author must be allowed to apply templates directly.
+async function mayApply(pre, device) {
+  if (device.firstSeenAt > pre.createdAt) return true;
+  const author = await User.findById(pre.createdBy, "role isActive").lean();
+  return !!author?.isActive && can(author.role, "device.provision");
+}
+
 async function matchPreRegistrations() {
   const waiting = await PreRegistration.find({ status: "waiting" }).select("+wifiPassword").lean();
   let matched = 0;
   for (const pre of waiting) {
-    const or = [
-      ...(pre.serialNumber ? [{ serialNumber: new RegExp(`^${escapeRe(pre.serialNumber)}$`, "i") }] : []),
-      ...(pre.macAddress ? [{ macAddress: pre.macAddress }] : [])
-    ];
-    if (!or.length) continue;
-    const device = await Device.findOne({ removedAt: null, $or: or });
+    const device = await findDevice(pre);
     if (!device) continue;
     const claimed = await PreRegistration.updateOne({ _id: pre._id, status: "waiting" }, { $set: { status: "matched", device: device._id, matchedAt: new Date() } });
     if (!claimed.modifiedCount) continue;
@@ -138,10 +152,15 @@ async function matchPreRegistrations() {
       await AuditLog.create({ user: pre.createdBy, device: device._id, action: "customer_link", result: "success", details: { from: device.customer, to: pre.customer, preRegistration: pre._id } });
     }
     if (pre.template) {
-      await request(device, {
+      const error = !(await mayApply(pre, device)) ? LIVE_ROUTER : await request(device, {
         template: pre.template, preRegistration: pre._id, user: pre.createdBy,
         overrides: { ssid: pre.ssid, ssid5: pre.ssid5, password: pre.wifiPassword }
-      }).catch(err => console.error("provisioner: pre-registration", pre._id, err.message));
+      }).then(() => null, err => err.message);
+      if (error) {
+        console.error("provisioner: pre-registration", pre._id, error);
+        await PreRegistration.updateOne({ _id: pre._id }, { $set: { error } });
+        await AuditLog.create({ user: pre.createdBy, device: device._id, action: "auto_provision", result: "failed", errorMessage: error, details: { templateId: pre.template, preRegistration: pre._id } });
+      }
     }
   }
   return matched;
@@ -188,4 +207,4 @@ async function tick() {
   return { matched, auto, processed, checked };
 }
 
-module.exports = { request, finish, processOne, checkQueued, matchPreRegistrations, autoApply, tick };
+module.exports = { LIVE_ROUTER, findDevice, request, finish, processOne, checkQueued, matchPreRegistrations, autoApply, tick };

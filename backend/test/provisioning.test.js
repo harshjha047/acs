@@ -55,6 +55,14 @@ test("validateTemplate: rejects ACS-managed paths, bad tokens, bad tags; coerces
   assert.deepEqual(t.tags, ["pilot", "phase1"]);
 });
 
+test("plan: a secret parameter is sent, but never described; a hidden value cannot be saved back", () => {
+  const path = `${IGD}.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password`;
+  const r = p.plan(buildTree({ [path]: "" }), { params: [{ path, value: "s3cret", type: "xsd:string" }] }, { ctx });
+  assert.deepEqual(r.values, [[path, "s3cret", "xsd:string"]]);
+  assert.deepEqual(r.changes, [`${path} → (set)`]);
+  assert.throws(() => p.validateTemplate({ name: "x", params: [{ path, value: "(hidden)" }] }), /hidden from you/);
+});
+
 test("assertAutoSafe: auto-apply templates cannot touch Wi-Fi", () => {
   assert.throws(() => p.assertAutoSafe({ autoApplyToNew: true, wifi: { ssid: "A-{serial4}" } }), /pre-registration/);
   assert.doesNotThrow(() => p.assertAutoSafe({ autoApplyToNew: true, wifi: { password: "keep" }, params: [] }));
@@ -88,8 +96,8 @@ const stub = (rel, exports) => {
 
 test("provisioner: pre-registration match → pending → queued → applied; fault → failed", async () => {
   const tpl = { _id: "t1", name: "Default", isActive: true, wifi: { ssid: "FAB5-{serial4}", password: "generate" }, tags: ["fab5"] };
-  const device = { _id: "d1", genieacsDeviceId: "G1", serialNumber: "1234500177CAEA80E", macAddress: "00:17:7c:ae:a8:0e", tags: [] };
-  const pre = { _id: "p1", status: "waiting", macAddress: "00:17:7c:ae:a8:0e", customer: "c1", template: "t1", tags: ["pilot"], createdBy: "u1" };
+  const device = { _id: "d1", genieacsDeviceId: "G1", serialNumber: "1234500177CAEA80E", macAddress: "00:17:7c:ae:a8:0e", tags: [], firstSeenAt: new Date() };
+  const pre = { _id: "p1", status: "waiting", macAddress: "00:17:7c:ae:a8:0e", customer: "c1", template: "t1", tags: ["pilot"], createdBy: "u1", createdAt: new Date(Date.now() - 60e3) };
   const audits = [];
   let tasks = [];
   let faults = [];

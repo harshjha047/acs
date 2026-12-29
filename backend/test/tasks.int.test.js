@@ -67,6 +67,9 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   const Release = require("../models/FirmwareRelease");
   const Rollout = require("../models/FirmwareRollout");
   const DeviceProfile = require("../models/DeviceProfile");
+  const Template = require("../models/ProvisioningTemplate");
+  const PreRegistration = require("../models/PreRegistration");
+  const Customer = require("../models/Customer");
   const monitor = require("../lib/monitor");
   const firmware = require("../lib/firmwareRunner");
   const provisioner = require("../lib/provisioner");
@@ -75,6 +78,9 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   app.use(express.json());
   app.use("/devices", require("../routes/devices"));
   app.use("/firmware", require("../routes/firmware"));
+  app.use("/templates", require("../routes/templates"));
+  app.use("/preregistrations", require("../routes/preregistrations"));
+  app.use("/audit", require("../routes/audit"));
   app.use((err, req, res, next) => res.status(err.status || 502).json({ error: err.message }));
   const api = app.listen(0);
   t.after(async () => {
@@ -87,10 +93,15 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
 
   const tokens = {};
   let admin;
+  // `who` is the name to pass to call(). A second user of a role has its own rate limit.
+  const signUp = async (role, who = role) => {
+    const u = await User.create({ name: who, email: `${who}@test`, passwordHash: "x", role, mfa: { enabledAt: new Date() } });
+    tokens[who] = jwt.sign({ id: u._id, tv: 0 }, process.env.JWT_SECRET);
+    return u._id;
+  };
   for (const role of ["admin", "noc", "agent"]) {
-    const u = await User.create({ name: role, email: `${role}@test`, passwordHash: "x", role, mfa: { enabledAt: new Date() } });
-    tokens[role] = jwt.sign({ id: u._id, tv: 0 }, process.env.JWT_SECRET);
-    if (role === "admin") admin = u._id;
+    const id = await signUp(role);
+    if (role === "admin") admin = id;
   }
   const call = async (role, path, body, base = "/devices") => {
     const res = await fetch(`http://127.0.0.1:${api.address().port}${base}${path}`, {
@@ -122,7 +133,7 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
   const reset = async () => {
     Object.assign(nbi, { devices: [], tasks: [], faults: [], deletes: [], posts: 0, post: "ok", afterPost: null, mode: "ok" });
     delete process.env.FIRMWARE_MAX_ACTIVE;
-    await Promise.all([Device, AuditLog, Alert, FirmwareJob, Release, Rollout, DeviceProfile].map(m => m.deleteMany({})));
+    await Promise.all([Device, AuditLog, Alert, FirmwareJob, Release, Rollout, DeviceProfile, Template, PreRegistration, Customer].map(m => m.deleteMany({})));
   };
   const step = (name, fn) => t.test(name, async () => { await reset(); await fn(); });
 
@@ -585,6 +596,172 @@ test("tasks and device list with a real database", { skip: !MONGO && "TEST_MONGO
     nbi.post = "refuse";
     const res = await call("admin", `/${r.device._id}/firmware`, { releaseId: String(rel._id), reason: "bench" });
     assert.deepEqual([res.status, (await jobOf(r)).state], [502, "failed"]);
+  });
+
+  // ---- Permissions and secrets ----
+  const IGD = "InternetGatewayDevice";
+  const PPP = `${IGD}.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password`;
+  const NTP = `${IGD}.Time.NTPServer1`;
+  const SECRET = "ppp-s3cret-77";
+  const put = (r, values) => {
+    for (const [path, value] of Object.entries(values)) {
+      const keys = path.split(".");
+      const at = keys.slice(0, -1).reduce((o, k) => (o[k] ??= {}), r.doc);
+      at[keys.at(-1)] = { _value: value, _type: "xsd:string", _writable: true };
+    }
+  };
+  const template = () => Template.create({ name: "T", params: [{ path: PPP, value: SECRET, type: "xsd:string" }, { path: NTP, value: "pool.test", type: "xsd:string" }], createdBy: admin });
+  const provState = async r => (await Device.findById(r.device._id).lean()).provisioning?.state;
+  // POST /preregistrations also matches in the background, so run until that is done too.
+  const settled = async done => {
+    for (let i = 0; i < 40 && !(await done()); i++) {
+      await provisioner.tick();
+      await new Promise(ok => setTimeout(ok, 25));
+    }
+  };
+  const prereg = (who, body) => call(who, "", body, "/preregistrations");
+  const LIVE = /already live. Only an admin/;
+  const second = { admin: "admin2", noc: "noc2" };
+  await signUp("admin", second.admin);
+  await signUp("noc", second.noc);
+
+  await step("pre-registration: NOC cannot apply a template to a live router, by serial or by MAC", async () => {
+    const [r, tpl] = [await router(), await template()];
+    await Device.updateOne({ _id: r.device._id }, { $set: { macAddress: "00:11:22:33:44:55" } });
+    for (const id of [{ serialNumber: r.device.serialNumber.toLowerCase().padStart(4, "0") }, { macAddress: "00-11-22-33-44-55" }]) {
+      if (id.serialNumber) await Device.updateOne({ _id: r.device._id }, { $set: { serialNumber: id.serialNumber.toUpperCase() } });
+      const res = await prereg("noc", { ...id, templateId: String(tpl._id), customer: { name: "C", accountId: "A1" } });
+      assert.equal(res.status, 403);
+      assert.match(res.body.error, LIVE);
+    }
+    await provisioner.tick();
+    assert.deepEqual([await PreRegistration.countDocuments(), await Customer.countDocuments(), nbi.posts], [0, 0, 0]);
+  });
+
+  await step("pre-registration: a removed router counts as live for NOC, because it may come back", async () => {
+    const [r, tpl] = [await router(), await template()];
+    await Device.updateOne({ _id: r.device._id }, { $set: { removedAt: new Date(), serialNumber: "GONE1" } });
+    assert.equal((await prereg("noc", { serialNumber: "GONE1", templateId: String(tpl._id) })).status, 403);
+  });
+
+  await step("pre-registration: a live router whose MAC becomes known later is linked, but gets no template", async () => {
+    const [r, tpl] = [await router(), await template()];
+    put(r, { [PPP]: "", [NTP]: "" });
+    assert.equal((await prereg("noc", { macAddress: "00:11:22:33:44:66", templateId: String(tpl._id), tags: "pilot" })).status, 201);
+    await Device.updateOne({ _id: r.device._id }, { $set: { macAddress: "00:11:22:33:44:66" } });
+    await provisioner.tick();
+    const [device, pre, log] = [await Device.findById(r.device._id).lean(), await PreRegistration.findOne().lean(), await AuditLog.findOne({ action: "auto_provision" }).lean()];
+    assert.deepEqual([device.tags, device.provisioning?.state, nbi.posts, pre.status, log.result], [["pilot"], undefined, 0, "matched", "failed"]);
+    assert.match(pre.error, LIVE);
+    assert.match(log.errorMessage, LIVE);
+  });
+
+  await step("pre-registration: NOC can still link a live router without a template, and prepare a new one with a template", async () => {
+    const [live, tpl] = [await router(), await template()];
+    await Device.updateOne({ _id: live.device._id }, { $set: { serialNumber: "LIVE1" } });
+    assert.equal((await prereg("noc", { serialNumber: "LIVE1", tags: "vip" })).status, 201);
+    assert.equal((await prereg("noc", { serialNumber: "NEW1", templateId: String(tpl._id) })).status, 201);
+    const fresh = await router();
+    put(fresh, { [PPP]: "", [NTP]: "" });
+    await Device.updateOne({ _id: fresh.device._id }, { $set: { serialNumber: "NEW1" } });
+    const tags = async () => (await Device.findById(live.device._id).lean()).tags;
+    await settled(async () => (await tags()).length && (await provState(fresh)) === "queued");
+    assert.deepEqual(await tags(), ["vip"]);
+    assert.deepEqual([await provState(fresh), nbi.tasks.length, nbi.tasks[0].device], ["queued", 1, fresh.id]);
+  });
+
+  await step("pre-registration: an admin can use a live router, but not after losing the role", async () => {
+    const tpl = await template();
+    for (const [change, state] of [[{}, "queued"], [{ role: "noc" }, undefined], [{ isActive: false }, undefined]]) {
+      const r = await router();
+      put(r, { [PPP]: "", [NTP]: "" });
+      const name = `boss${n}`;
+      const id = await signUp("admin", name);
+      const serialNumber = `LIVE-${n}`;
+      await User.updateOne({ _id: id }, { $set: change });
+      await Device.updateOne({ _id: r.device._id }, { $set: { serialNumber } });
+      if (state) assert.equal((await prereg(name, { serialNumber, templateId: String(tpl._id) })).status, 201);
+      else await PreRegistration.create({ serialNumber, template: tpl._id, createdBy: id });
+      await settled(async () => (await PreRegistration.findOne({ serialNumber }).lean()).error || (await provState(r)) === "queued");
+      assert.equal(await provState(r), state, JSON.stringify(change));
+    }
+  });
+
+  await step("secrets: template values are hidden from agents in the template list", async () => {
+    await template();
+    const values = async who => (await call(who, "", null, "/templates")).body[0].params.map(x => x.value);
+    assert.deepEqual(await values("agent"), ["(hidden)", "pool.test"]);
+    assert.deepEqual(await values("noc"), [SECRET, "pool.test"]);
+    assert.equal((await call(second.admin, "", { name: "Copy", params: [{ path: PPP, value: "(hidden)" }] }, "/templates")).status, 400);
+  });
+
+  for (const end of ["applied", "failed"]) {
+    await step(`secrets: a template that ${end} leaves no secret in the audit log, timeline or device record`, async () => {
+      const [r, tpl] = [await router(), await template()];
+      const wlan = `${IGD}.LANDevice.1.WLANConfiguration.1`;
+      put(r, { [PPP]: "", [NTP]: "", [`${wlan}.SSID`]: "old", [`${wlan}.Enable`]: "1", [`${wlan}.PreSharedKey.1.KeyPassphrase`]: "" });
+      const preview = await call("noc", `/${tpl._id}/preview`, { deviceId: String(r.device._id) }, "/templates");
+      const applied = await call(second.admin, `/${r.device._id}/provision`, { templateId: String(tpl._id), reason: "test", password: "wifi-s3cret-88" });
+      assert.equal(applied.status, 202);
+      assert.ok(JSON.stringify(nbi.tasks[0].parameterValues).includes(SECRET), "the router still gets the value");
+      r.doc._lastInform = new Date().toISOString();
+      if (end === "failed") fault(r, nbi.tasks[0]._id, "cwmp.9007");
+      else nbi.tasks = [];
+      await provisioner.tick();
+      assert.equal(await provState(r), end);
+      const seen = [preview.body, applied.body, await AuditLog.find().lean(), await Device.find().lean()];
+      for (const path of ["", `/${r.device._id}`, `/${r.device._id}/provisioning`, `/${r.device._id}/timeline`]) seen.push((await call("agent", path)).body);
+      seen.push((await call("agent", "", null, "/audit")).body);
+      const text = JSON.stringify(seen);
+      assert.ok(text.includes(`${PPP} → (set)`) && text.includes("pool.test"));
+      for (const secret of [SECRET, "wifi-s3cret-88"]) assert.ok(!text.includes(secret), secret);
+    });
+  }
+
+  const PING = `${IGD}.IPPingDiagnostics`;
+  await step("live diagnostics: an agent reads the stored result only, NOC may ask the router once at a time", async () => {
+    const r = await router();
+    put(r, { [`${PING}.DiagnosticsState`]: "Complete", [`${PING}.Host`]: "8.8.8.8" });
+    await pending(r, "ping", 1);
+    const path = `/${r.device._id}/diagnostics/ping`;
+    assert.equal((await call("agent", path)).status, 200);
+    assert.equal((await call("agent", `${path}?live=1`)).status, 403);
+    assert.equal(nbi.posts, 0);
+    assert.equal((await call(second.noc, `${path}?live=1`)).status, 200);
+    assert.equal(nbi.posts, 1);
+    assert.equal((await call(second.noc, `${path}?live=1`)).status, 409);
+    nbi.tasks = [];
+    queue(r, "setParameterValues", { parameterValues: [[`${PING}.DiagnosticsState`, "Requested", "xsd:string"]] });
+    assert.equal((await call(second.noc, `${path}?live=1`)).status, 409);
+    assert.equal(nbi.posts, 1);
+    assert.equal((await call(second.noc, path)).status, 200, "the stored result stays readable");
+  });
+
+  await step("live diagnostics: shares the limit of 20 actions a minute with tests", async () => {
+    await signUp("noc", "fast");
+    const r = await router();
+    put(r, { [`${PING}.DiagnosticsState`]: "Complete" });
+    const path = `/${r.device._id}/diagnostics/ping`;
+    for (let i = 0; i < 20; i++) assert.notEqual((await call("fast", `${path}?live=1`)).status, 429, `request ${i + 1}`);
+    assert.equal((await call("fast", `${path}?live=1`)).status, 429);
+    assert.equal((await call("fast", path, { host: "8.8.8.8" })).status, 429, "running a test uses the same limit");
+    assert.equal((await call("fast", path)).status, 200);
+  });
+
+  await step("factory reset: refused when the router model does not support it", async () => {
+    const r = await router();
+    const send = () => call(second.admin, `/${r.device._id}/factory-reset`, { reason: "test", confirmSerial: r.device.serialNumber });
+    const card = async () => (await call("agent", `/${r.device._id}/firmware`)).body.resetSupported;
+    const profile = await DeviceProfile.create({ manufacturer: "Test", productClass: "Test", supportsFactoryReset: false });
+    const refused = await send();
+    assert.equal(refused.status, 422);
+    assert.match(refused.body.error, /disabled in the profile/);
+    assert.deepEqual([nbi.posts, await AuditLog.countDocuments(), await card()], [0, 0, false]);
+    await DeviceProfile.updateOne({ _id: profile._id }, { $set: { supportsFactoryReset: true } });
+    assert.deepEqual([(await send()).status, nbi.posts, await card()], [202, 1, true]);
+    await DeviceProfile.deleteMany({});
+    nbi.tasks = [];
+    assert.equal((await send()).status, 202, "a model without a profile is allowed, as before");
   });
 
   await step("short device list: nothing removed, one alert, closes when the list is back", async () => {

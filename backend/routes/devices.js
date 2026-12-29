@@ -44,6 +44,7 @@ const DUPLICATE = {
   refresh: t => t.name === "refreshObject" || t.name === "getParameterValues",
   wifi: t => t.name === "setParameterValues" && t.parameterValues?.some(([p]) => /WLANConfiguration|\.WiFi\./.test(p)),
   diagnostic: t => t.name === "setParameterValues" && t.parameterValues?.some(([p]) => p.endsWith(".DiagnosticsState")),
+  live: t => DUPLICATE.diagnostic(t) || [t.objectName, ...(t.parameterNames || [])].some(p => /Diagnostics/.test(p)),
   reset: t => t.name === "factoryReset" || t.name === "download" || t.name === "reboot"
 };
 const DUPLICATE_MSG = {
@@ -51,6 +52,7 @@ const DUPLICATE_MSG = {
   refresh: "A refresh is already queued for this device. It runs at the next check-in.",
   wifi: "A Wi-Fi change is already waiting for this device. It applies at the next check-in.",
   diagnostic: "A test is already queued for this device. It runs at the next check-in.",
+  live: "A test or a result check is already queued for this device. It runs at the next check-in.",
   reset: "A reboot, reset or firmware download is already queued for this device."
 };
 
@@ -260,7 +262,8 @@ router.post("/:id/provision", requirePerm("device.provision"), async (req, res) 
   await provisioner.request(req.device, { template: templateId, user: req.user.id, overrides: { ssid, ssid5, password } });
   const device = await Device.findById(req.device._id).select("+provisioning.overrides");
   const outcome = await provisioner.processOne(device, { connectionRequest: true });
-  const after = await Device.findById(req.device._id, "provisioning").lean();
+  // Naming "provisioning" here would also return its hidden "overrides", with the Wi-Fi password.
+  const after = await Device.findById(req.device._id).lean();
   if (after.provisioning.auditId) await AuditLog.updateOne({ _id: after.provisioning.auditId }, { $set: { "details.reason": reason } });
   res.status(after.provisioning.state === "applied" ? 200 : 202).json({ ...after.provisioning, outcome });
 });
@@ -452,7 +455,10 @@ router.post("/:id/diagnostics/:kind", requirePerm("diagnostics.run"), knownKind,
   res.status(statusFor(details.outcome)).json(details);
 });
 
-router.get("/:id/diagnostics/:kind", knownKind, async (req, res) => {
+// ?live=1 sends a task to the router, so it needs the same permission and limits as a test. Without it only stored results are read.
+const live = mw => (req, res, next) => (req.query.live ? mw(req, res, next) : next());
+
+router.get("/:id/diagnostics/:kind", live(requirePerm("diagnostics.run")), live(actionLimiter), knownKind, live(once("live")), async (req, res) => {
   const r = await readDiagnostic(req, req.params.kind);
   res.json(r.url ? { ...r, url: sink.redact(r.url) } : r);
 });
@@ -555,6 +561,7 @@ router.get("/:id/firmware", async (req, res) => {
   res.json({
     softwareVersion: d.softwareVersion || null,
     supported: !!profile?.supportsFirmwareUpgrade,
+    resetSupported: profile?.supportsFactoryReset !== false,
     active: jobs.find(j => fw.ACTIVE.includes(j.state)) || null,
     jobs,
     releases: releases.map(r => ({ _id: r._id, version: r.version, status: r.status, fileSize: r.fileSize, releaseNotes: r.releaseNotes, ...fw.eligibility(d, r, { profile }) })),
@@ -585,6 +592,7 @@ router.post("/:id/factory-reset", requirePerm("factoryReset.execute"), once("res
   if (String(req.body?.confirmSerial || "").trim().toLowerCase() !== String(req.device.serialNumber).toLowerCase()) {
     return res.status(400).json({ error: "Type the device serial number exactly to confirm" });
   }
+  if ((await findProfile(req.device))?.supportsFactoryReset === false) return res.status(422).json({ error: "Factory reset is disabled in the profile of this router model" });
   if (await FirmwareJob.exists({ device: req.device._id, state: { $in: fw.ACTIVE } })) return res.status(409).json({ error: "A firmware upgrade is in progress for this device" });
   const reprovision = !!req.body?.reprovision && !!req.device.provisioning?.template;
   const details = await audit(req, "factory_reset", async () => {

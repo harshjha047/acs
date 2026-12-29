@@ -6,6 +6,7 @@ const Customer = require("../models/Customer");
 const provisioner = require("../lib/provisioner");
 const p = require("../lib/provisioning");
 const { requireAuth, requirePerm } = require("../middleware/auth");
+const { can } = require("../lib/permissions");
 
 router.use(requireAuth);
 
@@ -63,6 +64,10 @@ router.post("/", requirePerm("prereg.write"), async (req, res) => {
   if (b.templateId) {
     template = await Template.findById(b.templateId).lean();
     if (!template?.isActive) throw bad("Template not found or inactive");
+    // Any router we have ever seen, also a removed one: it may still be at a customer.
+    if (!can(req.user.role, "device.provision") && (await provisioner.findDevice({ serialNumber, macAddress }, {}))) {
+      return res.status(403).json({ error: provisioner.LIVE_ROUTER });
+    }
   }
   const dup = await PreRegistration.exists({ status: "waiting", $or: [...(serialNumber ? [{ serialNumber }] : []), ...(macAddress ? [{ macAddress }] : [])] });
   if (dup) return res.status(409).json({ error: "This serial or MAC is already waiting to be matched" });
@@ -74,7 +79,7 @@ router.post("/", requirePerm("prereg.write"), async (req, res) => {
   });
   provisioner.matchPreRegistrations().catch(err => console.error("provisioner match:", err.message));
   const { wifiPassword: _, ...out } = pre.toObject();
-  res.status(201).json({ ...out, wifiPassword: wifiPassword || null });
+  res.status(201).json({ ...out, wifiPassword: (can(req.user.role, "secret.view") && wifiPassword) || null });
 });
 
 router.post("/:id/cancel", requirePerm("prereg.write"), async (req, res) => {

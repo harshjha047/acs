@@ -15,6 +15,7 @@ const hidden = [
   `${I}.X_CT-COM_UserInfo.Password`,
   `${I}.Services.VoiceService.1.VoiceProfile.1.Line.1.SIP.AuthPassword`,
   `${I}.X_HW_Security.X_HW_Passwd`,
+  `${I}.X_VENDOR.AdminPwd`,
   `${I}.DeviceInfo.X_CT-COM_ServiceManage.FtpUserName`
 ];
 const shown = [

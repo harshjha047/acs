@@ -139,6 +139,7 @@ export default function Provisioning() {
                   <Cell>{p.device ? <>
                     <Link href={`/devices/${p.device._id}`} className="font-mono text-xs underline">{p.device.serialNumber}</Link>
                     {p.device.provisioning?.state && <div className="mt-1"><Badge tone={PROV_TONE[p.device.provisioning.state]}>{PROV_LABEL[p.device.provisioning.state]}</Badge></div>}
+                    {p.error && <div className="mt-1 text-xs text-bad">{p.error}</div>}
                   </> : null}</Cell>
                   <Cell>{when(p.createdAt)}<div className="text-xs text-ink-2">{p.createdBy?.name}</div></Cell>
                   <Cell className="space-x-2 whitespace-nowrap text-right">

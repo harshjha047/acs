@@ -7,6 +7,10 @@ const Customer = require("../models/Customer");
 const genie = require("../genieacsClient");
 const p = require("../lib/provisioning");
 const { requireAuth, requirePerm } = require("../middleware/auth");
+const { can } = require("../lib/permissions");
+const { mask } = require("../lib/sensitive");
+
+const visible = (tpl, user) => (can(user.role, "secret.view") ? tpl : { ...tpl, params: tpl.params?.map(x => ({ ...x, value: mask(x.path, x.value) })) });
 
 router.use(requireAuth);
 
@@ -22,7 +26,7 @@ router.get("/", async (req, res) => {
   const usage = await Device.aggregate([{ $match: { "provisioning.template": { $ne: null } } }, { $group: { _id: { t: "$provisioning.template", s: "$provisioning.state" }, n: { $sum: 1 } } }]);
   const byTpl = {};
   for (const u of usage) (byTpl[u._id.t] ??= {})[u._id.s] = u.n;
-  res.json(templates.map(t => ({ ...t, usage: byTpl[t._id] || {} })));
+  res.json(templates.map(t => ({ ...visible(t, req.user), usage: byTpl[t._id] || {} })));
 });
 
 const saveErr = err => (err.code === 11000 ? Object.assign(new Error("A template with this name already exists"), { status: 409 }) : err);
@@ -32,7 +36,7 @@ router.post("/", requirePerm("template.write"), async (req, res) => {
   p.assertAutoSafe(data);
   if (data.autoApplyToNew) data.armedAt = new Date();
   const tpl = await Template.create({ ...data, createdBy: req.user.id }).catch(err => { throw saveErr(err); });
-  res.status(201).json(tpl);
+  res.status(201).json(visible(tpl.toObject(), req.user));
 });
 
 router.patch("/:id", requirePerm("template.write"), async (req, res) => {
@@ -43,7 +47,7 @@ router.patch("/:id", requirePerm("template.write"), async (req, res) => {
   if (data.autoApplyToNew === false) data.armedAt = null;
   Object.assign(req.template, data);
   await req.template.save().catch(err => { throw saveErr(err); });
-  res.json(req.template);
+  res.json(visible(req.template.toObject(), req.user));
 });
 
 router.delete("/:id", requirePerm("template.write"), async (req, res) => {

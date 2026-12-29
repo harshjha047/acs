@@ -56,13 +56,14 @@ export default function FirmwareCard({ deviceId, serial, user }) {
     <Card title="Firmware" action={(canDeploy || canReset) && (
       <div className="flex gap-2">
         {canDeploy && <Button variant="secondary" className="min-h-9 px-3" disabled={!!f.active || !f.supported || !eligible.length} onClick={() => setModal("push")}>Upgrade</Button>}
-        {canReset && <Button variant="danger" className="min-h-9 px-3" disabled={!!f.active} onClick={() => setModal("reset")}>Factory reset</Button>}
+        {canReset && <Button variant="danger" className="min-h-9 px-3" disabled={!!f.active || !f.resetSupported} onClick={() => setModal("reset")}>Factory reset</Button>}
       </div>
     )}>
       <div className="grid gap-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs">{f.softwareVersion || "unknown"}</span>
           {!f.supported && <span className="text-xs text-ink-3">Upgrades not enabled for this model</span>}
+          {!f.resetSupported && <span className="text-xs text-ink-3">Factory reset not supported on this model</span>}
           {f.active && <Badge tone={FW_TONE[f.active.state]}>{FW_LABEL[f.active.state]} → {f.active.toVersion}</Badge>}
         </div>
         {f.jobs.length > 0 && (

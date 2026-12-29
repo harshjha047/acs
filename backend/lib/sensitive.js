@@ -1,4 +1,4 @@
-const SENSITIVE_PATH = /pass(word|wd|phrase)?$|passwd|passphrase|presharedkey|\.WEPKey$|\bpsk\b|wpapsk|secret|privatekey|certificate|\.ConfigFile$|ServiceManage\.\w*User(Name)?$|(ftp|telnet|ssh|snmp|tftp)User(Name)?$|\.X_[A-Z0-9-]+_(Key|PIN)$/i;
+const SENSITIVE_PATH = /pass(word|wd|phrase)?$|passwd|pwd$|passphrase|presharedkey|\.WEPKey$|\bpsk\b|wpapsk|secret|privatekey|certificate|\.ConfigFile$|ServiceManage\.\w*User(Name)?$|(ftp|telnet|ssh|snmp|tftp)User(Name)?$|\.X_[A-Z0-9-]+_(Key|PIN)$/i;
 const SENSITIVE_VALUE = /(pass(word|wd)?|psk|passphrase|secret)["'=: ]/i;
 
 const isSensitive = (path, value) =>

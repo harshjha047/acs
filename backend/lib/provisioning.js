@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const { get } = require("./tree");
 const view = require("./deviceView");
+const { isSensitive } = require("./sensitive");
 
 const SSID_RE = /^[\x20-\x7e]{1,32}$/;
 const PSK_RE = /^[\x20-\x7e]{8,63}$/;
@@ -106,6 +107,7 @@ function validateTemplate(body = {}, { partial = false } = {}) {
       path = String(path || "").trim();
       if (!PARAM_PATH.test(path)) throw bad(`Invalid parameter path "${path}"`);
       if (FORBIDDEN_PATH.test(path)) throw bad(`"${path}" is managed by the ACS and cannot be set from a template`);
+      if (value === "(hidden)") throw bad(`Enter the value of "${path}" again: it was hidden from you`);
       if (!TYPES.includes(type)) throw bad(`Type must be one of ${TYPES.join(", ")}`);
       return { path, value: coerce(value, type), type };
     });
@@ -185,7 +187,8 @@ function plan(doc, template, { overrides = {}, ctx = {} } = {}) {
 
   for (const prm of template.params || []) {
     if (get(doc, prm.path) === undefined) skipped.push(`${prm.path}: not on this device`);
-    else push(prm.path, coerce(prm.value, prm.type), prm.type, `${prm.path} → ${prm.value}`);
+    // This text goes to the audit log and the device record.
+    else push(prm.path, coerce(prm.value, prm.type), prm.type, `${prm.path} → ${isSensitive(prm.path, prm.value) ? "(set)" : prm.value}`);
   }
   return { values, changes, skipped, waiting };
 }
